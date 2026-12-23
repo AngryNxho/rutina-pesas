@@ -585,7 +585,7 @@
       <ol class="pil-steps">${ex.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       <p class="pil-note"><b>Respiración:</b> ${esc(ex.breath)}</p>
       <p class="pil-note"><b>Más fácil:</b> ${esc(ex.easier)}</p>
-      <p class="hint">Trabaja: ${esc(ex.area)}</p>`;
+      <p class="hint">Trabaja: ${esc(ex.area)}${ex.tool === 'mat' ? '' : `. Usa: ${esc(Pilates.TOOLS[ex.tool].name.toLowerCase())}`}</p>`;
   }
   const pilatesDetailHTML = id => {
     const ex = Pilates.find(id);
@@ -596,31 +596,42 @@
     const p = state.pilates;
     if (p.active) return renderPilatesPlay();
     const last = p.history[p.history.length - 1];
+    const row = id => {
+      const ex = Pilates.find(id);
+      return `<li><button class="plan-row" data-action="pil-detail" data-ex="${id}">${thumb(ex)}<div class="plan-text"><b>${esc(ex.name)}</b><small class="num">${esc(Pilates.doseText(ex))}</small></div>${icon('chevron', 'chev')}</button></li>`;
+    };
     const card = key => {
-      const c = Pilates.CLASSES[key];
+      const c = Pilates.CLASSES[key], ids = Pilates.planned(p, key);
       return `
         <section class="day-card">
           <div class="day-top">
-            <div class="day-title"><h2>${c.name}</h2><span class="hint num">${c.ids.length} ejercicios · ~${Pilates.minutes(key)} min. ${c.goal}</span></div>
+            <div class="day-title"><h2>${c.name}</h2><span class="hint num">${ids.length} ejercicios · ~${Pilates.minutes(ids)} min. ${c.goal}</span></div>
             <button class="btn primary big" data-action="pil-start" data-key="${key}">Empezar</button>
           </div>
-          <ol class="plan">${c.ids.map(id => {
-            const ex = Pilates.find(id);
-            return `<li><button class="plan-row" data-action="pil-detail" data-ex="${id}">${thumb(ex)}<div class="plan-text"><b>${esc(ex.name)}</b><small class="num">${esc(Pilates.doseText(ex))}</small></div>${icon('chevron', 'chev')}</button></li>`;
-          }).join('')}</ol>
+          <ol class="plan">${ids.map(row).join('')}</ol>
         </section>`;
     };
     $view.innerHTML = `${sectionSwitch()}
       <div class="pil-home">
-        <div class="pil-care"><p>Solo necesitas una colchoneta. Si algo duele, para y pasa al siguiente. Con osteoporosis, hernia, embarazo o una operación reciente, pregunta antes a tu médico.</p></div>
+        <div class="pil-care"><p>Si algo duele, para y pasa al siguiente. Con osteoporosis, hernia, embarazo o una operación reciente, pregunta antes a tu médico.</p></div>
         ${last ? `<p class="hint num">Última clase: ${esc(fmtDate(last.date))} · ${last.minutes} min. Clases hechas: ${p.history.length}.</p>` : ''}
+        <section class="pil-tools">
+          <h2>¿Qué tienes hoy?</h2>
+          <p class="hint">Marca lo que haya y la clase se arma con eso. Sin marcar nada: solo colchoneta.</p>
+          <div class="pil-chips">${Object.entries(Pilates.TOOLS).map(([k, t]) => `<button data-action="pil-tool" data-tool="${k}" aria-pressed="${p.tools.includes(k)}"><b>${t.name}</b><small>${t.what}</small></button>`).join('')}</div>
+          ${p.tools.length ? `<ul class="pil-checks">${p.tools.map(k => `<li><b>${Pilates.TOOLS[k].name}:</b> ${Pilates.TOOLS[k].check}</li>`).join('')}</ul>` : ''}
+        </section>
         ${card('suave')}${card('completa')}
+        <section class="pil-library">
+          <h2>Todos los ejercicios</h2>
+          ${[['mat', { name: 'Solo colchoneta' }], ...Object.entries(Pilates.TOOLS)].map(([k, t]) => { const ids = Pilates.byTool(k); return `<details class="cue"><summary>${t.name} (${ids.length})</summary><ol class="plan">${ids.map(row).join('')}</ol></details>`; }).join('')}
+        </section>
       </div>`;
   }
 
   function renderPilatesPlay() {
-    const { key, i } = state.pilates.active;
-    const ids = Pilates.CLASSES[key].ids, ex = Pilates.find(ids[i]), next = Pilates.find(ids[i + 1]);
+    const { ids, i } = state.pilates.active;
+    const ex = Pilates.find(ids[i]), next = Pilates.find(ids[i + 1]);
     $view.innerHTML = `
       <div class="pil-play">
         ${media(ex)}
@@ -1621,6 +1632,7 @@
 
     section: el => { state.settings.section = el.dataset.section; commit(); goTab('routines'); },
     'pil-start': el => { Pilates.start(state.pilates, el.dataset.key); commit(); goTab('routines'); },
+    'pil-tool': el => { Pilates.toggleTool(state.pilates, el.dataset.tool); commit(); render(); },
     'pil-detail': el => openSheet({ type: 'pilates', id: el.dataset.ex }),
     'pil-timer': el => togglePilTimer(el),
     'pil-move': el => {
