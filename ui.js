@@ -16,6 +16,7 @@
   const $tabs = document.getElementById('tabs');
   const $rest = document.getElementById('rest');
   const $sheet = document.getElementById('sheet');
+  const $ask = document.getElementById('ask');
   const $import = document.getElementById('importFile');
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -982,7 +983,7 @@
     const scroll = redraw ? $sheet.querySelector('.sheet-body')?.scrollTop : 0;
     drawnSheet = sheet;
     $sheet.innerHTML = `<div class="sheet-backdrop" data-action="close-sheet"></div>
-      <div class="sheet-body ${redraw ? 'still' : ''}" role="dialog" aria-modal="true">${sheet.type === 'pilates' ? pilatesDetailHTML(sheet.id) : sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'builder' ? builderHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
+      <div class="sheet-body ${redraw ? 'still' : ''}" role="dialog" aria-modal="true">${sheet.type === 'pilates' ? pilatesDetailHTML(sheet.id) : sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'builder' ? builderHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'level' ? levelHTML() : sheet.type === 'summary' ? summaryHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
     if (scroll) $sheet.querySelector('.sheet-body').scrollTop = scroll;
   }
 
@@ -1394,7 +1395,48 @@
     if (history.state && history.state.sheet) history.back();   // popstate termina de cerrarla
     else { sheet = null; render(); }
   }
-  window.addEventListener('popstate', () => { if (sheet) { sheet = null; render(); } });
+  window.addEventListener('popstate', () => {
+    if (asking) return finishAsk();
+    if (sheet) { sheet = null; render(); }
+  });
+
+  /* ---------- preguntas de confirmación ----------
+     const ok = await ask({ title, text, ok, cancel, danger }) → true o false.
+     Va encima de la hoja abierta. Tocar afuera, Escape o el botón atrás = cancelar. */
+  let asking = null;             // { resolve, yes, leaving }
+  function ask({ title, text = '', ok, cancel = 'Cancelar', danger = false }) {
+    if (asking) return Promise.resolve(false);
+    return new Promise(resolve => {
+      asking = { resolve, yes: false, leaving: false };
+      $ask.innerHTML = `
+        <div class="ask-body ${danger ? 'danger' : ''}">
+          <span class="ask-ico">${icon(danger ? 'pain' : 'tap')}</span>
+          <h2 id="ask-title">${esc(title)}</h2>
+          ${text ? `<p class="num">${esc(text)}</p>` : ''}
+          <div class="ask-btns">
+            <button class="btn" data-action="ask-no" autofocus>${esc(cancel)}</button>
+            <button class="btn ${danger ? 'danger-fill' : 'primary'}" data-action="ask-yes">${esc(ok)}</button>
+          </div>
+        </div>`;
+      history.pushState({ ask: true }, '');
+      $ask.showModal();
+    });
+  }
+  // Responder vuelve una entrada en el historial; popstate cierra y entrega la respuesta.
+  function answerAsk(yes) {
+    if (!asking || asking.leaving) return;
+    Object.assign(asking, { yes, leaving: true });
+    history.back();
+  }
+  function finishAsk() {
+    const { resolve, yes } = asking;
+    asking = null;
+    $ask.close();
+    resolve(yes);
+  }
+  $ask.addEventListener('cancel', e => { e.preventDefault(); answerAsk(false); });
+  $ask.addEventListener('close', () => answerAsk(false));   // si el navegador lo cerró por su cuenta
+  $ask.addEventListener('click', e => { if (e.target === $ask) answerAsk(false); });
 
   /* ---------- evaluación al terminar ---------- */
 
@@ -1478,16 +1520,36 @@
 
   const canShare = () => !!(window.AndroidBridge || navigator.share);
 
-  // Exportar todos los entrenos en texto.
   function summaryCard() {
     return `
-      <section class="card summary">
-        <div class="btn-row">
-          <button class="btn" data-action="summary-copy">Copiar resumen</button>
-          ${canShare() ? '<button class="btn" data-action="summary-share">Compartir</button>' : ''}
+      <button class="machine-card summary-card" data-action="open-summary">
+        ${icon('history')}<span><b>Resumen</b><small>Cuánto subiste en cada ejercicio. Para copiar o compartir.</small></span><span></span>${icon('chevron', 'chev')}
+      </button>`;
+  }
+  // Primera vez → última vez de cada ejercicio. Copiar y Compartir mandan Logic.summaryText.
+  const CHANGE_NAME = { up: 'Subió', down: 'Bajó', same: 'Igual' };
+  function summaryHTML() {
+    const rows = Logic.exerciseProgress(state).map(p => `
+      <li>
+        ${thumb(Logic.findExercise(p.id))}
+        <div class="sum-main">
+          <b>${esc(p.name)}</b>
+          <dl class="num">
+            ${p.count > 1 ? `<div><dt>Primera vez</dt><dd>${esc(p.first)}</dd></div>` : ''}
+            <div class="last"><dt>${p.count > 1 ? 'Última vez' : 'Hecho 1 vez'}</dt><dd>${esc(p.last)}</dd></div>
+          </dl>
         </div>
-        <details><summary>Ver el texto</summary><pre>${esc(Logic.summaryText(state))}</pre></details>
-      </section>`;
+        ${p.change ? `<span class="sum-tag ${p.change}">${CHANGE_NAME[p.change]}</span>` : ''}
+      </li>`).join('');
+    return `
+      <div class="sheet-head"><h2>Resumen</h2><button class="icon-btn" data-action="close-sheet" aria-label="Cerrar">${icon('close')}</button></div>
+      <div class="chips num"><span class="chip">${plural(state.history.length, 'entreno')}</span><span class="chip">Nivel ${state.level} · ${esc(Logic.levelInfo(state.level).name)}</span></div>
+      <p class="hint num">20×15 = 20 ${unit()}, 15 repeticiones.</p>
+      <ul class="sum-list">${rows}</ul>
+      <div class="btn-row builder-foot sum-foot">
+        <button class="btn primary" data-action="summary-copy">Copiar</button>
+        ${canShare() ? '<button class="btn" data-action="summary-share">Compartir</button>' : ''}
+      </div>`;
   }
 
   // Un entreno completo: cuándo fue, cuánto duró y el análisis. Las series quedan cerradas adentro.
@@ -1498,8 +1560,11 @@
     const lines = s.order.filter(id => s.exercises[id]).map(id => {
       const ex = Logic.findExercise(id);
       const log = s.exercises[id];
-      const text = log.skipped ? 'saltado' : log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' · ') || 'no hecho';
-      return `<div class="line"><span>${esc(ex.name)}</span><span class="num">${esc(text)}${log.rir != null ? ` · ${rirLabel(log.rir)} sobraban` : ''}</span></div>`;
+      const done = log.skipped ? [] : log.sets.filter(x => x.done);
+      const sets = done.length
+        ? done.map(x => `<span class="chip">${ex.bodyweight ? '' : `${x.kg ?? '?'} ${unit()} × `}${x.reps}${ex.bodyweight ? ' reps' : ''}</span>`).join('')
+        : `<span class="chip ghost">${log.skipped ? 'Saltado' : 'No hecho'}</span>`;
+      return `<div class="set-line"><b>${esc(ex.name)}</b><div class="chips num">${sets}</div>${log.rir != null ? `<small class="num">Repeticiones que te sobraban: ${esc(rirLabel(log.rir))}</small>` : ''}</div>`;
     }).join('');
     return `
       <details class="session" ${open ? 'open' : ''}>
@@ -1579,9 +1644,7 @@
         </section>
         <section class="box">
           <h3>Nivel</h3>
-          <select data-setting="level">
-            ${Logic.LEVELS.map((l, i) => `<option value="${i + 1}" ${state.level === i + 1 ? 'selected' : ''}>Nivel ${i + 1} · ${esc(l.name)}</option>`).join('')}
-          </select>
+          <button class="btn pick-btn num" data-action="open-level"><span>Nivel ${state.level} · ${esc(Logic.levelInfo(state.level).name)}</span>${icon('chevron', 'chev')}</button>
           <p class="hint">Sube solo. Cámbialo a mano solo si te queda claramente fácil o difícil.</p>
         </section>
         <section class="box">
@@ -1597,7 +1660,7 @@
             <button class="btn" data-action="export">Exportar</button>
             <button class="btn ghost" data-action="import">Importar</button>
           </div>
-          <p class="hint">Exportar guarda <code>rutina-pesas-data.json</code> en Descargas (respaldo, o para que Claude lo lea).</p>
+          <p class="hint">Exportar guarda un respaldo de tus entrenos en Descargas. Importar lo vuelve a cargar.</p>
           <p class="hint num">Respaldo automático cada ${Logic.BACKUP_EVERY} entrenos${state.lastBackup ? ` · último ${esc(fmtDate(state.lastBackup.date))}` : ''}${window.AndroidBridge ? '' : ' (solo en la app del celular)'}.</p>
         </section>
         <section class="box">
@@ -1609,6 +1672,15 @@
           <p class="hint">Esta rutina es solo tren superior.</p>
         </section>
       </div>`;
+  }
+
+  function levelHTML() {
+    return `
+      <div class="sheet-head"><h2>Elegir nivel</h2><button class="icon-btn" data-action="close-sheet" aria-label="Cerrar">${icon('close')}</button></div>
+      ${Logic.LEVELS.map((l, i) => `
+        <button class="skip-row level-row" data-action="set-level" data-level="${i + 1}" aria-pressed="${state.level === i + 1}">
+          <b class="num">Nivel ${i + 1} · ${esc(l.name)}${state.level === i + 1 ? icon('check') : ''}</b><span>${esc(l.goal)}</span>
+        </button>`).join('')}`;
   }
 
   /* ---------- descanso ---------- */
@@ -1734,9 +1806,25 @@
     mountMedia();
   }
 
+  // Sin https el navegador no da el portapapeles: se copia desde un campo oculto.
+  async function copyText(text) {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(box);
+    box.select();
+    const ok = document.execCommand('copy');
+    box.remove();
+    if (!ok) throw new Error('execCommand copy');
+  }
+
+  window.appToast = msg => toast(msg);   // la app de Android avisa con el mismo diseño
   function toast(msg) {
     const el = document.createElement('div');
+    document.querySelectorAll('.toast').forEach(t => t.remove());
     el.className = 'toast';
+    el.setAttribute('role', 'status');
     el.textContent = msg;
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 2600);
@@ -1749,15 +1837,21 @@
   const actions = {
     tab: el => goTab(el.dataset.tab),
 
-    start: el => {
+    start: async el => {
       const variant = el.dataset.variant;
       const r = Logic.recovery(state);
       // Una rutina propia solo avisa si repite músculos: espalda un día y pecho al otro no se estorban.
       const tired = !Logic.isCustom(variant) || Logic.tiredMuscles(state, Logic.routine(state, variant)).length > 0;
-      if (!state.active && r.resting && tired && !confirm(`Pasaron ${r.hoursSince} h desde tu último entrenamiento. Los músculos necesitan ${Logic.RECOVERY_HOURS} h (faltan ${r.hoursLeft} h). ¿Empezar igual?`)) return;
+      if (!state.active && r.resting && tired && !await ask({
+        title: '¿Empezar igual?', ok: 'Empezar', cancel: 'Esperar',
+        text: `Pasaron ${r.hoursSince} h desde tu último entrenamiento. Los músculos necesitan ${Logic.RECOVERY_HOURS} h: faltan ${r.hoursLeft} h.`,
+      })) return;
       if (state.active) {
         const p = Logic.progress(state.active);
-        if (!confirm(`${state.active.label} está sin terminar (${p.done} de ${p.total} series). ¿Borrarlo sin guardar y empezar ${Logic.routineLabel(variant, state.level, state)}?`)) return;
+        if (!await ask({
+          title: `¿Empezar ${Logic.routineLabel(variant, state.level, state)}?`, ok: 'Borrar y empezar', danger: true,
+          text: `${state.active.label} está sin terminar: ${p.done} de ${p.total} series. Se borra sin guardar.`,
+        })) return;
         stopRest();
       }
       Logic.startSession(state, variant);
@@ -1778,13 +1872,26 @@
       goTab('routines');
       if (done) toast('Clase guardada.');
     },
-    'pil-quit': () => {
-      if (!confirm('¿Salir de la clase? No se guarda.')) return;
+    'pil-quit': async () => {
+      if (!await ask({ title: '¿Salir de la clase?', text: 'La clase no se guarda.', ok: 'Salir', cancel: 'Seguir', danger: true })) return;
       state.pilates.active = null;
       commit();
       goTab('routines');
     },
 
+    'ask-yes': () => answerAsk(true),
+    'ask-no': () => answerAsk(false),
+    'open-summary': () => openSheet({ type: 'summary' }),
+    'open-level': () => openSheet({ type: 'level' }),
+    'set-level': el => {
+      const to = Number(el.dataset.level);
+      if (to !== state.level) {
+        Logic.setLevel(state, to, 'cambio manual');
+        commit();
+        toast(`Nivel ${to}: ${Logic.levelInfo(to).name}`);
+      }
+      closeSheet();
+    },
     'open-version': () => openSheet({ type: 'version' }),
     'update-app': () => window.AndroidBridge.openUrl(APK_URL),
     'version-seen': () => { localStorage.setItem(SEEN_KEY, APP_VERSION.name); render(); },
@@ -1846,10 +1953,10 @@
       render();
       toast(r.passed ? `${name}: meta cumplida → pasas a la siguiente etapa` : 'Anotado. Sigue en esta etapa hasta llegar a la meta.');
     },
-    'pullup-stage': el => {
+    'pullup-stage': async el => {
       const i = Number(el.dataset.i);
       if (i === Logic.pullupStatus(state).stage) return;
-      if (!confirm(`¿Pasar a la etapa ${i + 1}: ${Logic.PULLUP.stages[i].name}?`)) return;
+      if (!await ask({ title: `¿Pasar a la etapa ${i + 1}?`, text: Logic.PULLUP.stages[i].name, ok: 'Pasar' })) return;
       Logic.setPullupStage(state, i);
       commit();
       render();
@@ -1887,8 +1994,8 @@
       render();
       toast(`Rutina guardada: ${r.name}`);
     },
-    'routine-delete': () => {
-      if (!confirm('¿Borrar esta rutina? Los entrenos que ya hiciste con ella se conservan.')) return;
+    'routine-delete': async () => {
+      if (!await ask({ title: '¿Borrar esta rutina?', text: 'Los entrenos que ya hiciste con ella se conservan.', ok: 'Borrar', danger: true })) return;
       Logic.deleteRoutine(state, draft.id);
       commit();
       closeSheet();
@@ -1976,10 +2083,10 @@
       commit(); render();
     },
 
-    finish: () => {
+    finish: async () => {
       const p = Logic.progress(state.active);
       if (p.done === 0) { toast('No hay ninguna serie hecha.'); return; }
-      if (p.done < p.total && !confirm(`Llevas ${p.done} de ${p.total} series. ¿Terminar igual?`)) return;
+      if (p.done < p.total && !await ask({ title: '¿Terminar el entreno?', text: `Llevas ${p.done} de ${p.total} series.`, ok: 'Terminar', cancel: 'Seguir' })) return;
       stopRest();
       Logic.finishSession(state);
       evalDraft = null;
@@ -1988,8 +2095,8 @@
       goTab('workout');
     },
 
-    discard: () => {
-      if (!confirm('¿Borrar este entrenamiento sin guardarlo?')) return;
+    discard: async () => {
+      if (!await ask({ title: '¿Borrar este entreno?', text: 'Se pierden las series que marcaste hoy.', ok: 'Borrar', danger: true })) return;
       stopRest();
       state.active = null;
       commit(); render();
@@ -2038,14 +2145,14 @@
 
     'deload-start': el => { Logic.startDeload(state, el.dataset.reason); commit(); render(); toast('Semana de descarga: 7 días'); },
     'deload-snooze': () => { Logic.snoozeDeload(state); commit(); render(); },
-    'deload-end': () => { if (!confirm('¿Terminar la semana de descarga ahora?')) return; Logic.endDeload(state); commit(); render(); },
+    'deload-end': async () => { if (!await ask({ title: '¿Terminar la semana de descarga?', text: 'Desde el próximo entreno vuelves a todas las series.', ok: 'Terminar' })) return; Logic.endDeload(state); commit(); render(); },
 
     'rest+': () => { state.active.restEndAt += 15000; state.active.restTotal += 15; commit(); },
     'rest-stop': () => stopRest(),
     'rest-mini': () => { state.settings.restMini = !state.settings.restMini; commit(); tickRest(); },
 
-    'delete-session': el => {
-      if (!confirm('¿Borrar este entrenamiento del historial?')) return;
+    'delete-session': async el => {
+      if (!await ask({ title: '¿Borrar este entreno?', text: 'Sale de tu progreso y no se puede recuperar.', ok: 'Borrar', danger: true })) return;
       state.history = state.history.filter(s => s.id !== el.dataset.id);
       if (state.pendingEval === el.dataset.id) state.pendingEval = null;
       commit(); render();
@@ -2056,11 +2163,11 @@
       try {
         // En el APK la página es un archivo local y el navegador no deja copiar: lo hace la app nativa.
         if (window.AndroidBridge) window.AndroidBridge.copyText(text);
-        else await navigator.clipboard.writeText(text);
+        else await copyText(text);
         toast('Resumen copiado');
       } catch (err) {
         console.error('No se pudo copiar el resumen:', err);
-        toast('No se pudo copiar. Abre "Ver el texto" y cópialo a mano.');
+        toast('No se pudo copiar.');
       }
     },
     'summary-share': async () => {
@@ -2071,7 +2178,7 @@
       } catch (err) {
         if (err.name === 'AbortError') return;   // cerró el menú sin elegir
         console.error('No se pudo compartir el resumen:', err);
-        toast('No se pudo compartir. Usa "Copiar resumen".');
+        toast('No se pudo compartir. Usa Copiar.');
       }
     },
 
@@ -2164,8 +2271,8 @@
     render();
     toast('Serie desmarcada.');
   }
-  function askUnmark(el, e) {
-    if (e.detail === 0) { if (confirm('¿Desmarcar esta serie?')) unmark(el); return; }
+  async function askUnmark(el, e) {
+    if (e.detail === 0) { if (await ask({ title: '¿Desmarcar esta serie?', ok: 'Desmarcar' })) unmark(el); return; }
     toast('Ya está marcada. Para desmarcarla, mantén apretado el ✓ 1 segundo.');
   }
   function cancelHold() {
@@ -2252,11 +2359,6 @@
 
   function changeSetting(key, raw) {
     const v = Number(raw);
-    if (key === 'level') {
-      Logic.setLevel(state, v, 'cambio manual');
-      commit();
-      return toast(`Nivel ${v}: ${Logic.levelInfo(v).name}`);
-    }
     state.settings[key] = raw === '' ? null : v;
     commit();
     toast('Guardado');
@@ -2268,13 +2370,14 @@
     if (!file) return;
     try {
       const data = Logic.normalize(JSON.parse(await file.text()));
-      if (!confirm(`Importar ${data.history.length} entrenamientos y reemplazar los actuales?`)) return;
+      if (!await ask({ title: `¿Importar ${plural(data.history.length, 'entreno')}?`, text: `Reemplazan a los que tienes ahora en la app: ${plural(state.history.length, 'entreno')}.`, ok: 'Importar', danger: true })) return;
       state = data;
       result = null; evalDraft = null;
       commit(); render();
       toast('Datos importados');
     } catch (err) {
-      toast(`No se pudo importar: ${err.message}`);
+      console.warn('No se pudo importar:', err);
+      toast('Ese archivo no es un respaldo de esta app.');
     }
   });
 
