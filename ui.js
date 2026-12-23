@@ -276,6 +276,35 @@
      no debe viajar en el respaldo. */
   const SEEN_KEY = 'rutinaPesas.versionVista';
   const isNewVersion = () => localStorage.getItem(SEEN_KEY) !== APP_VERSION.name;
+  /* Aviso de versión nueva, solo en el APK (la web se actualiza sola): compara el número con el publicado.
+     Sin internet no se muestra nada: la app funciona igual. */
+  const PUBLISHED_VERSION = 'https://angrynxho.github.io/rutina-pesas/version.js';
+  const APK_URL = 'https://github.com/AngryNxho/rutina-pesas/releases/latest/download/rutina-pesas.apk';
+  let newer = null;   // número de la versión publicada, si es más nueva que esta
+  async function checkUpdate() {
+    if (!window.AndroidBridge) return;
+    try {
+      const res = await fetch(PUBLISHED_VERSION, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      const code = Number((text.match(/code: (\d+)/) || [])[1]), name = (text.match(/name: '([\d.]+)'/) || [])[1];
+      if (!(code > APP_VERSION.code) || !name || newer === name) return;
+      newer = name;
+      if (tab === 'routines' && !sheet) render();   // en otra pantalla aparece al volver a Rutinas
+    } catch (err) {
+      console.warn('No se pudo revisar si hay versión nueva:', err);
+    }
+  }
+  function newerCard() {
+    if (!newer) return '';
+    return `
+      <section class="updated">
+        <b class="num">Hay una versión nueva: ${esc(newer)}</b>
+        <div><button class="pill" data-action="update-app">Actualizar</button></div>
+        <p class="hint">Se baja un archivo. Ábrelo desde la notificación y toca Instalar. Tus entrenos se conservan.</p>
+      </section>`;
+  }
+
   function updatedCard() {
     if (!isNewVersion()) return '';
     return `
@@ -290,7 +319,7 @@
       <p class="hint num">Hecha el ${esc(fmtDate(`${APP_VERSION.date}T12:00:00`))}</p>
       <h3>Qué cambió</h3>
       <ul class="changes">${APP_VERSION.changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>
-      <p class="hint">Para saber si tienes la última: este número tiene que ser igual al del archivo que instalaste, <code>upper-body-${esc(APP_VERSION.name)}.apk</code>. Si acá sale uno menor, falta instalar el nuevo.</p>`;
+      <p class="hint">${window.AndroidBridge ? 'Cuando hay una más nueva, en Rutinas aparece el botón Actualizar. Se revisa al abrir la app con internet.' : 'Se actualiza sola: ábrela con internet, ciérrala por completo y vuelve a abrirla.'}</p>`;
   }
 
   // Próximos entrenos con su fecha. Se recalculan al entrenar o al saltar un día.
@@ -756,7 +785,7 @@
     $view.innerHTML = `${sectionSwitch()}
       ${state.pendingEval ? `<button class="banner" data-action="open-eval"><b>Evalúa tu último entreno</b><span>→</span></button>` : ''}
       ${active ? `<button class="banner" data-action="resume"><b>${esc(active.label)}</b><span class="num">${Logic.progress(active).done}/${Logic.progress(active).total} · Seguir →</span></button>` : ''}
-      ${updatedCard()}${recoveryCard()}${planCard()}${deloadCard()}${baseCard()}
+      ${newerCard()}${updatedCard()}${recoveryCard()}${planCard()}${deloadCard()}${baseCard()}
       <div class="routines">
         <div class="col-level">${levelHero(st)}${abCard()}${pullupCard()}${machineCard()}${gearCard()}${strengthCard()}${comingCard(st)}</div>
         <div class="col-days">${dayCard(next, true)}${dayCard(other, false)}${state.routines.map(r => dayCard(r.id, false)).join('')}<button class="btn big wide" data-action="routine-new">+ Crear rutina</button>${dayCard('FREE', false)}${dayCard('BW', false)}</div>
@@ -827,11 +856,11 @@
         <div class="chips num">
           <span class="chip">${log.sets.length} × ${fmtRange(plan.reps)}${ex.oneArm ? ' / brazo' : ''}</span>
           <span class="chip">descanso ${plan.rest} s</span>
-          ${sug.change !== 'new' ? `<span class="chip change-${sug.change}">${ARROW[sug.change]} ${ex.bodyweight ? `${sug.reps} reps` : `${sug.kg} ${unit()}`}</span>` : ''}
           ${ex.bodyweight ? '' : pinChip(ex.id)}
           ${Logic.onStack(state, ex.id) ? baseChip(ex.id) : ''}
           ${prev ? `<span class="chip ghost">última ${prev.log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' ')}</span>` : ''}
         </div>
+        ${adviceBlock(ex, log, sug)}
         ${setupChips(ex.id)}
         ${loadBlock(ex.id, log.sets.find(x => !x.done)?.kg ?? log.sets[0].kg)}
         ${restSteps(plan.rest)}
@@ -847,7 +876,23 @@
           <button class="pill swap" data-action="swap-open" data-ex="${ex.id}">No puedo hacerlo</button>
         </div>
         ${nextEx ? `<button class="next-ex" data-action="focus" data-ex="${nextEx.id}">${thumb(nextEx)}<span>Sigue: ${esc(nextEx.name)}</span><b>→</b></button>` : ''}
-        <details class="cue" data-ex="${ex.id}" ${cueOpen[ex.id] ?? !log.sets.some(x => x.done) ? 'open' : ''}><summary>Cómo armar y hacerlo</summary>${setupBlock(ex.id)}${gripBlock(ex.id)}<p>${esc(ex.cue)}</p>${formBlock(ex.id)}<p class="why">${esc(sug.reason)}</p></details>
+        <details class="cue" data-ex="${ex.id}" ${cueOpen[ex.id] ?? !log.sets.some(x => x.done) ? 'open' : ''}><summary>Cómo armar y hacerlo</summary>${setupBlock(ex.id)}${gripBlock(ex.id)}<p>${esc(ex.cue)}</p>${formBlock(ex.id)}${sug.change === 'new' ? `<p class="why">${esc(sug.reason)}</p>` : ''}</details>
+      </div>`;
+  }
+
+  // Recomendación para hoy, en palabras: qué hacer, por qué, y un botón para poner ese peso.
+  function adviceBlock(ex, log, sug) {
+    if (sug.change === 'new') return '';
+    const goal = ex.bodyweight ? `${sug.reps} reps` : `${sug.kg} ${unit()}`;
+    // Con dolor o en el peso menor "down" puede traer el mismo peso de antes: ahí no se dice "baja".
+    const title = { up: `Te recomiendo subir a ${goal}`, down: `Te recomiendo hacerlo con ${goal}`, same: `Te recomiendo seguir con ${goal}` }[sug.change];
+    const next = log.sets.findIndex(s => !s.done);
+    const canUse = !ex.bodyweight && next >= 0 && Number(log.sets[next].kg) !== sug.kg;
+    return `
+      <div class="advice ${sug.change}">
+        <b class="num change-${sug.change}">${ARROW[sug.change]} ${title}</b>
+        <p class="num">${esc(sug.reason)}</p>
+        ${canUse ? `<button class="pill" data-action="use-advice" data-ex="${ex.id}" data-i="${next}" data-kg="${sug.kg}">Usar ${goal}</button>` : ''}
       </div>`;
   }
 
@@ -1433,26 +1478,42 @@
 
   const canShare = () => !!(window.AndroidBridge || navigator.share);
 
+  // Exportar todos los entrenos en texto.
   function summaryCard() {
-    const list = Logic.exerciseProgress(state);
-    const n = change => list.filter(p => p.change === change).length;
-    const compared = n('up') + n('same') + n('down');
     return `
       <section class="card summary">
-        <span class="eyebrow">Resumen · ${plural(state.history.length, 'entreno')}</span>
-        ${compared ? `<div class="sum-row">
-          <span><b class="num change-up">${n('up')}</b> subieron</span>
-          <span><b class="num">${n('same')}</b> igual</span>
-          <span><b class="num change-down">${n('down')}</b> bajaron</span>
-        </div>
-        <p class="hint">Ejercicios hechos 2 veces o más: última vez comparada con la primera.</p>`
-        : '<p class="hint">Cuando repitas un ejercicio, aquí se ve si subiste.</p>'}
         <div class="btn-row">
-          <button class="btn primary" data-action="summary-copy">Copiar resumen</button>
+          <button class="btn" data-action="summary-copy">Copiar resumen</button>
           ${canShare() ? '<button class="btn" data-action="summary-share">Compartir</button>' : ''}
         </div>
         <details><summary>Ver el texto</summary><pre>${esc(Logic.summaryText(state))}</pre></details>
       </section>`;
+  }
+
+  // Un entreno completo: cuándo fue, cuánto duró y el análisis. Las series quedan cerradas adentro.
+  function sessionCard(s, open) {
+    const a = Logic.sessionAnalysis(state, s);
+    const day = new Date(s.date).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+    const hour = iso => new Date(iso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const lines = s.order.filter(id => s.exercises[id]).map(id => {
+      const ex = Logic.findExercise(id);
+      const log = s.exercises[id];
+      const text = log.skipped ? 'saltado' : log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' · ') || 'no hecho';
+      return `<div class="line"><span>${esc(ex.name)}</span><span class="num">${esc(text)}${log.rir != null ? ` · ${rirLabel(log.rir)} sobraban` : ''}</span></div>`;
+    }).join('');
+    return `
+      <details class="session" ${open ? 'open' : ''}>
+        <summary><b class="se-day">${esc(day)}</b><span class="num">${esc(s.label)} · ${hour(s.date)}${s.finishedAt ? ` a ${hour(s.finishedAt)} · ${fmtMinutes(Logic.sessionSeconds(s))}` : ''}</span></summary>
+        <div class="se-body">
+          <div class="se-map">${Body.svg(a.muscles.primary, a.muscles.secondary)}</div>
+          <div class="se-text">
+            <p class="num">Hiciste <b>${a.done} de ${a.total} series</b> en ${plural(a.exercises, 'ejercicio')}.${s.effort != null ? ` Lo sentiste: <b>${esc(Logic.EFFORT_OPTIONS[s.effort].toLowerCase())}</b>.` : ''}</p>
+            <dl>${a.rows.map(r => `<div class="se-${r.key}"><dt>${esc(r.label)}</dt><dd class="num">${esc(r.text)}</dd></div>`).join('')}</dl>
+          </div>
+        </div>
+        <details class="se-sets"><summary>Ver las series</summary>${lines}</details>
+        <button class="pill danger-text" data-action="delete-session" data-id="${esc(s.id)}">Borrar</button>
+      </details>`;
   }
 
   function renderHistory() {
@@ -1472,36 +1533,17 @@
         ${sparkline(pts.map(p => p.value))}
       </div>`;
     }).join('');
-
-    const sessions = state.history.slice().reverse().map(s => {
-      const lines = s.order.map(id => {
-        const ex = Logic.findExercise(id);
-        const log = s.exercises[id];
-        if (!log) return '';
-        const text = log.skipped ? 'saltado' : log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' · ') || 'no hecho';
-        const extra = `${log.rir != null ? ` · ${rirLabel(log.rir)} sobraban` : ''}${log.pain ? ' · <span class="change-down">dolor</span>' : ''}`;
-        return `<div class="line"><span>${esc(ex.name)}</span><span class="num">${esc(text)}${extra}</span></div>`;
-      }).join('');
-      const effort = s.effort != null ? ` · ${esc(Logic.EFFORT_OPTIONS[s.effort])}` : '';
-      return `
-      <details class="session">
-        <summary><b>${esc(s.label)}</b><span class="num">${fmtDate(s.date)} · ${Math.round(Logic.sessionVolume(s))} ${unit()}${s.finishedAt ? ` · ${fmtMinutes(Logic.sessionSeconds(s))}` : ''}${effort}</span></summary>
-        ${lines}
-        <button class="pill danger-text" data-action="delete-session" data-id="${esc(s.id)}">Borrar</button>
-      </details>`;
-    }).join('');
-
     const levels = state.levelHistory.slice().reverse().map(l =>
       `<div class="line"><span>${fmtDate(l.date)}</span><span>Nivel ${l.from} → ${l.to}</span></div>`).join('');
 
     $view.innerHTML = `
-      ${summaryCard()}
-      ${strengthCard()}
-      <div class="section-title">Por ejercicio</div>
-      <div class="history">${trends}</div>
-      ${levels ? `<div class="section-title">Niveles</div><div class="card">${levels}</div>` : ''}
-      <div class="section-title">Entrenos</div>
-      <div class="sessions">${sessions}</div>`;
+      <div class="sessions">${state.history.slice().reverse().map((s, i) => sessionCard(s, i === 0)).join('')}</div>
+      <details class="card more"><summary>Gráficos por ejercicio</summary>
+        ${strengthCard()}
+        <div class="history">${trends}</div>
+        ${levels ? `<div class="section-title">Niveles</div><div class="card">${levels}</div>` : ''}
+      </details>
+      ${summaryCard()}`;
   }
 
   function sparkline(values) {
@@ -1744,6 +1786,7 @@
     },
 
     'open-version': () => openSheet({ type: 'version' }),
+    'update-app': () => window.AndroidBridge.openUrl(APK_URL),
     'version-seen': () => { localStorage.setItem(SEEN_KEY, APP_VERSION.name); render(); },
     'open-skip': () => openSheet({ type: 'skip' }),
     'skip-do': el => {
@@ -1812,6 +1855,11 @@
       render();
     },
     muscle: el => { bodyMuscle = bodyMuscle === el.dataset.muscle && tab === 'body' ? null : el.dataset.muscle; if (tab !== 'body') goTab('body'); else render(); },
+    'use-advice': el => {
+      Logic.updateSet(state, el.dataset.ex, Number(el.dataset.i), { kg: Number(el.dataset.kg) });
+      commit();
+      render();
+    },
     'base-': () => changeBase(state.settings.baseKg ? Logic.stackMove(state.settings.baseKg, -1) : FIRST_BASE_KG),
     'base+': () => changeBase(state.settings.baseKg ? Logic.stackMove(state.settings.baseKg, 1) : FIRST_BASE_KG),
     'base-off': () => { changeBase(null); toast('Peso inicial quitado'); },
@@ -2237,6 +2285,8 @@
   }
 
   render();
+  checkUpdate();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
   if (state.active && state.active.restEndAt) tickRest();
   // Cronómetro de la sesión: cambia solo el número de la cabecera, sin redibujar.
   setInterval(() => {

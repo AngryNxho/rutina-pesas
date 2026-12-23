@@ -1130,21 +1130,71 @@ const Logic = (() => {
   const setText = (ex, s) => ex.bodyweight ? `${s.reps}` : `${s.kg ?? '?'}×${s.reps}`;
   const setsText = (ex, log) => log.sets.filter(s => s.done).map(s => setText(ex, s)).join(' · ');
 
+  // Compara dos veces del mismo ejercicio: fuerza estimada, o la serie más baja si es sin peso.
+  function compareLogs(ex, before, after) {
+    const score = log => ex.bodyweight ? Math.min(...log.sets.filter(s => s.done).map(s => s.reps)) : estimatedMax(log);
+    const a = score(before), b = score(after);
+    return a == null || b == null ? null : b > a ? 'up' : b < a ? 'down' : 'same';
+  }
+
   /* Primera y última vez de cada ejercicio hecho. change compara la fuerza estimada
      (o la serie más baja, si es sin peso). Con una sola vez no hay comparación: null. */
   function exerciseProgress(state) {
     return EXERCISES.map(ex => {
       const logs = state.history.map(s => s.exercises[ex.id]).filter(l => l && !l.skipped && l.sets.some(x => x.done));
       if (!logs.length) return null;
-      const score = log => ex.bodyweight ? Math.min(...log.sets.filter(s => s.done).map(s => s.reps)) : estimatedMax(log);
       const first = logs[0], last = logs[logs.length - 1];
-      const a = score(first), b = score(last);
-      const change = logs.length < 2 || a == null || b == null ? null : b > a ? 'up' : b < a ? 'down' : 'same';
+      const change = logs.length < 2 ? null : compareLogs(ex, first, last);
       return { id: ex.id, name: ex.name, count: logs.length, first: setsText(ex, first), last: setsText(ex, last), change };
     }).filter(Boolean);
   }
 
-  function sessionLines(session, unit) {
+  /* Análisis de un entreno, comparado con la vez anterior de cada ejercicio.
+     rows = [{ key, label, text }], solo las que tienen algo que decir. */
+  function sessionAnalysis(state, session) {
+    const { unit } = state.settings;
+    const index = state.history.findIndex(s => s.id === session.id);
+    const earlier = state.history.slice(0, index).reverse();
+    const ids = doneExercises(session);
+    const { done, total } = progress(session);
+    const kg = Math.round(sessionVolume(session));
+    const list = items => items.join(', ');
+    const names = (keep, note = () => '') => list(ids.filter(keep).map(id => BY_ID[id].name + note(id)));
+
+    const setsIn = slots => ids.filter(id => slots.includes(BY_ID[id].slot)).reduce((n, id) => n + session.exercises[id].sets.filter(s => s.done).length, 0);
+    const groups = Object.values(MUSCLE_GROUPS).map(g => ({ name: g.name, sets: setsIn(g.slots) })).filter(g => g.sets).sort((a, b) => b.sets - a.sets);
+
+    const change = { up: [], same: [], down: [], first: [] };
+    for (const id of ids) {
+      const ex = BY_ID[id], log = session.exercises[id];
+      const prev = earlier.map(s => !s.deload && s.exercises[id]).find(l => l && !l.skipped && l.sets.some(s => s.done));
+      const result = prev ? compareLogs(ex, prev, log) : 'first';
+      if (result) change[result].push(result === 'up' || result === 'down' ? `${ex.name} (${setsText(ex, prev)} → ${setsText(ex, log)})` : ex.name);
+    }
+    const missed = session.order.filter(id => session.exercises[id] && !ids.includes(id)).map(id => BY_ID[id].name);
+    const twin = earlier.find(s => s.variant === session.variant && !s.deload);
+    const diff = twin && !session.deload ? kg - Math.round(sessionVolume(twin)) : null;
+    // La recomendación es para lo que viene: solo tiene sentido en el último entreno de cada ejercicio.
+    const next = ids.filter(id => (lastLog(state, id) || {}).session === session).map(id => ({ id, sug: suggest(state, id) })).filter(n => n.sug.change === 'up' && n.sug.kg != null);
+
+    const rows = [
+      ['worked', 'Trabajaste', list(groups.map(g => `${g.name} (${g.sets} serie${g.sets === 1 ? '' : 's'})`))],
+      ['total', 'Peso total', kg ? `${kg} ${unit}${diff == null ? '' : diff === 0 ? ', igual que la vez anterior de esta rutina' : `, ${Math.abs(diff)} ${diff > 0 ? 'más' : 'menos'} que la vez anterior de esta rutina`}` : ''],
+      ['up', 'Subiste en', list(change.up)],
+      ['down', 'Bajaste en', list(change.down)],
+      ['same', 'Igual en', list(change.same)],
+      ['first', 'Primera vez', change.first.length === ids.length ? 'Todos los ejercicios. Desde el próximo entreno se puede comparar.' : list(change.first)],
+      ['missed', 'No hiciste', list(missed)],
+      ['easy', 'Te sobró', names(id => session.exercises[id].rir >= 4, id => ` (${RIR_OPTIONS.find(o => o.value === session.exercises[id].rir).label} reps)`)],
+      ['limit', 'Al límite', names(id => session.exercises[id].rir === 0)],
+      ['pain', 'Con dolor', names(id => session.exercises[id].pain)],
+      ['next', 'La próxima vez', next.length ? `Sube el peso en ${list(next.map(n => `${BY_ID[n.id].name} (a ${n.sug.kg} ${unit})`))}` : ''],
+    ].filter(r => r[2]).map(([key, label, text]) => ({ key, label, text }));
+    return { done, total, exercises: ids.length, muscles: musclesOf(ids), rows };
+  }
+
+  function sessionLines(state, session) {
+    const { unit } = state.settings;
     const day = new Date(session.date).toLocaleDateString('sv-SE');   // aaaa-mm-dd, en hora local
     const head = [
       day, session.label,
@@ -1165,7 +1215,8 @@ const Logic = (() => {
       const from = BY_ID[log.swappedFrom];
       return `- ${ex.name}${from ? ` (en vez de ${from.name})` : ''}: ${text}`;
     });
-    return [head, ...rows].join('\n');
+    const analysis = sessionAnalysis(state, session).rows.map(r => `${r.label}: ${r.text}`);
+    return [head, ...analysis, 'Series:', ...rows].join('\n');
   }
 
   // Todo el historial en texto, para pegarlo en un chat. El entreno más nuevo va primero.
@@ -1177,7 +1228,7 @@ const Logic = (() => {
     return [
       `RESUMEN DE PESAS\nNivel ${state.level} (${levelInfo(state.level).name}) | entrenos: ${state.history.length}\nCada serie es peso en ${unit} × repeticiones. Sin peso: solo repeticiones.`,
       `PROGRESO (primera vez → última vez)\n${progress.join('\n')}`,
-      `ENTRENOS\n${state.history.slice().reverse().map(s => sessionLines(s, unit)).join('\n\n')}`,
+      `ENTRENOS\n${state.history.slice().reverse().map(s => sessionLines(state, s)).join('\n\n')}`,
     ].join('\n\n');
   }
 
@@ -1599,7 +1650,7 @@ const Logic = (() => {
     findExercise, levelInfo, available, planFor, routine, routineLabel, musclesOf, nextVariant, upcoming, skipDay, restToday, undoableSkip, undoSkip, weekNumber, lastLog, suggest,
     startSession, addExercise, addable, updateSet, markDone, unmarkDone, addSet, removeSet, progress, currentExerciseId, doneExercises, finishSession,
     evaluateSession, skipEvaluation, levelStatus, setLevel, newInNextLevel,
-    sessionVolume, estimatedMax, strengthTable, trend, exerciseProgress, summaryText,
+    sessionVolume, estimatedMax, strengthTable, trend, exerciseProgress, sessionAnalysis, summaryText,
     WARMUP_REPS, WARMUP_REST, RECOVERY_HOURS, DELOAD_WEEKS, BACKUP_EVERY,
     formFor, gripFor, GRIP, alternatives, swapExercise, warmUpKg, updateWarmUp, recovery, compareDays, activeDeload, deloadStatus, startDeload, endDeload, snoozeDeload, backupDue,
     pinKg, pinnedKg, startKg, onStack, setBaseKg, MUSCLE_GROUPS, isCustom, customRoutine, exercisesInGroups, saveRoutine, deleteRoutine, tiredMuscles, sessionSeconds, assemblyFor, muscleMap, catalog,
