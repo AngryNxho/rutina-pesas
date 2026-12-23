@@ -8,6 +8,7 @@
   let focusId = null;            // ejercicio que se muestra grande en el entrenamiento
   let evalDraft = null;          // respuestas de la evaluación mientras se llenan
   let result = null;             // resultado de la última evaluación (pantalla "Saved")
+  const cueOpen = {};            // "Cómo armar y hacerlo" abierto o cerrado a mano, por ejercicio
   let sheet = null;              // hoja abierta encima: { type: 'detail', id } | { type: 'list' }
 
   const $top = document.getElementById('top');
@@ -563,12 +564,42 @@
   // Fila de un ejercicio para elegir (cambiar o agregar).
   function exerciseRow(id, attrs) {
     const ex = Logic.findExercise(id);
-    const p = Logic.planFor(ex, state.active.level);
+    const p = Logic.planFor(ex, (state.active || state).level);
     return `<li><button class="swap-row" ${attrs} data-ex="${id}">
       ${thumb(ex)}
       <span class="swap-text"><b>${esc(ex.name)}</b><small class="num">${p.sets}×${fmtRange(p.reps)}${ex.oneArm ? ' / brazo' : ''}</small>${setupChips(id)}</span>
       ${icon('chevron', 'chev')}
     </button></li>`;
+  }
+
+  /* ---------- crear o editar una rutina propia ---------- */
+
+  let draft = null;   // { id, name, groups, ids } mientras se arma
+  const toggled = (list, x) => list.includes(x) ? list.filter(y => y !== x) : [...list, x];
+  const defaultName = () => draft.groups.map(g => Logic.MUSCLE_GROUPS[g].name).join(' + ') || 'Mi rutina';
+  function openBuilder(next) { draft = next; openSheet({ type: 'builder' }); }
+
+  function builderHTML() {
+    const row = (id, on) => `<li><button class="swap-row pick ${on ? 'on' : ''}" data-action="routine-ex" data-ex="${id}" aria-pressed="${on}">
+      ${thumb(Logic.findExercise(id))}
+      <span class="swap-text"><b>${esc(Logic.findExercise(id).name)}</b>${setupChips(id)}</span>
+      <span class="pick-n num">${on ? draft.ids.indexOf(id) + 1 : '+'}</span></button></li>`;
+    const groups = Object.entries(Logic.MUSCLE_GROUPS).filter(([g]) => draft.groups.includes(g));
+    const shown = Logic.exercisesInGroups(state, draft.groups);
+    const hidden = draft.ids.filter(id => !shown.includes(id));   // elegidos de un músculo que ya no está marcado
+    return `
+      <div class="sheet-head"><h2>${draft.id ? 'Editar rutina' : 'Crear rutina'}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Cerrar">${icon('close')}</button></div>
+      <input type="text" id="routine-name" maxlength="40" autocomplete="off" aria-label="Nombre de la rutina" placeholder="${esc(draft.groups.length ? defaultName() : 'Nombre, ej. Espalda')}" value="${esc(draft.name)}">
+      <h3>1. ¿Qué músculos?</h3>
+      <div class="m-chips">${Object.entries(Logic.MUSCLE_GROUPS).map(([g, { name }]) => `<button class="chip m-chip ${draft.groups.includes(g) ? 'on' : ''}" data-action="routine-group" data-group="${g}" aria-pressed="${draft.groups.includes(g)}">${name}</button>`).join('')}</div>
+      <h3>2. Toca los ejercicios, en el orden en que los harás</h3>
+      ${groups.length ? '' : '<p class="hint">Marca un músculo y aquí salen solo sus ejercicios.</p>'}
+      ${hidden.length ? `<h4>Ya elegidos</h4><ul class="swap-list">${hidden.map(id => row(id, true)).join('')}</ul>` : ''}
+      ${groups.map(([g, { name }]) => `<h4>${name}</h4><ul class="swap-list">${Logic.exercisesInGroups(state, [g]).map(id => row(id, draft.ids.includes(id))).join('')}</ul>`).join('')}
+      <div class="finish builder-foot">
+        ${draft.id ? '<button class="btn danger" data-action="routine-delete">Borrar</button>' : ''}
+        <button class="btn primary big" data-action="routine-save" ${draft.ids.length ? '' : 'disabled'}>Guardar <span class="num">(${draft.ids.length})</span></button>
+      </div>`;
   }
 
   /* ---------- pilates ---------- */
@@ -683,24 +714,29 @@
     const dayCard = (variant, isNext) => {
       const ids = Logic.routine(state, variant);
       const dm = Logic.musclesOf(ids);
-      const side = Logic.SIDE_DAYS[variant];
+      const own = Logic.customRoutine(state, variant);
+      const side = own || Logic.SIDE_DAYS[variant];
       return `
         <section class="day-card ${isNext ? 'next' : ''}">
           <div class="day-top">
             <div class="day-map">${Body.svg(dm.primary, dm.secondary)}</div>
             <div class="day-title">
               ${isNext ? `<span class="tag">Toca ${esc(dayName(Logic.upcoming(state, Date.now(), 1)[0].date).toLowerCase())}</span>` : ''}
-              <h2>${side ? side.name : `Día ${variant}`}</h2>
+              <h2>${side ? esc(side.name) : `Día ${variant}`}</h2>
               <span class="hint num">${variant === 'BW' ? 'solo tu cuerpo' : `${ids.length} ejercicios · ~${Math.round(minutesFor(ids) / 5) * 5} min`}</span>
             </div>
             ${startBtn(variant, isNext)}
           </div>
+          ${own ? `<button class="pill own-edit" data-action="routine-edit" data-variant="${esc(variant)}">Editar</button>` : ''}
           <ol class="plan">
             ${ids.map(id => {
               const ex = Logic.findExercise(id);
               const plan = Logic.planFor(ex, state.level);
               const sug = Logic.suggest(state, id);
-              const right = ex.bodyweight ? `${sug.reps}` : sug.kg == null ? 'nuevo' : `${sug.kg}`;
+              // Con peso fijo o peso inicial se muestra ese, que es con el que parte. La flecha es solo del sugerido.
+              const kg = ex.bodyweight ? null : Logic.startKg(state, id, sug);
+              const change = ex.bodyweight || kg === sug.kg ? sug.change : 'same';
+              const right = ex.bodyweight ? `${sug.reps}` : kg == null ? 'nuevo' : `${kg}`;
               return `
               <li><button class="plan-row" data-action="detail" data-ex="${id}">
                 ${thumb(ex)}
@@ -708,7 +744,7 @@
                   <b>${esc(ex.name)}</b>
                   <small class="num">${plan.sets}×${fmtRange(plan.reps)}${ex.oneArm ? ' / brazo' : ''}</small>
                 </div>
-                <span class="kg num change-${sug.change}">${sug.change === 'new' ? '' : ARROW[sug.change]} ${right}<small>${ex.bodyweight || sug.kg == null ? '' : unit()}</small></span>
+                <span class="kg num change-${change}">${ex.bodyweight || kg === sug.kg ? sug.change === 'new' ? '' : ARROW[sug.change] : ''} ${right}<small>${kg == null ? '' : unit()}</small></span>
                 ${icon('chevron', 'chev')}
               </button></li>`;
             }).join('')}
@@ -720,10 +756,10 @@
     $view.innerHTML = `${sectionSwitch()}
       ${state.pendingEval ? `<button class="banner" data-action="open-eval"><b>Evalúa tu último entreno</b><span>→</span></button>` : ''}
       ${active ? `<button class="banner" data-action="resume"><b>${esc(active.label)}</b><span class="num">${Logic.progress(active).done}/${Logic.progress(active).total} · Seguir →</span></button>` : ''}
-      ${updatedCard()}${recoveryCard()}${planCard()}${deloadCard()}
+      ${updatedCard()}${recoveryCard()}${planCard()}${deloadCard()}${baseCard()}
       <div class="routines">
         <div class="col-level">${levelHero(st)}${abCard()}${pullupCard()}${machineCard()}${gearCard()}${strengthCard()}${comingCard(st)}</div>
-        <div class="col-days">${dayCard(next, true)}${dayCard(other, false)}${dayCard('FREE', false)}${dayCard('BW', false)}</div>
+        <div class="col-days">${dayCard(next, true)}${dayCard(other, false)}${state.routines.map(r => dayCard(r.id, false)).join('')}<button class="btn big wide" data-action="routine-new">+ Crear rutina</button>${dayCard('FREE', false)}${dayCard('BW', false)}</div>
       </div>`;
   }
 
@@ -793,13 +829,13 @@
           <span class="chip">descanso ${plan.rest} s</span>
           ${sug.change !== 'new' ? `<span class="chip change-${sug.change}">${ARROW[sug.change]} ${ex.bodyweight ? `${sug.reps} reps` : `${sug.kg} ${unit()}`}</span>` : ''}
           ${ex.bodyweight ? '' : pinChip(ex.id)}
+          ${Logic.onStack(state, ex.id) ? baseChip(ex.id) : ''}
           ${prev ? `<span class="chip ghost">última ${prev.log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' ')}</span>` : ''}
         </div>
         ${setupChips(ex.id)}
         ${loadBlock(ex.id, log.sets.find(x => !x.done)?.kg ?? log.sets[0].kg)}
         ${restSteps(plan.rest)}
         ${tempoBar(ex.id)}
-        <details class="cue" ${log.sets.some(x => x.done) ? '' : 'open'}><summary>Cómo armar y hacerlo</summary>${setupBlock(ex.id)}${gripBlock(ex.id)}<p>${esc(ex.cue)}</p>${formBlock(ex.id)}<p class="why">${esc(sug.reason)}</p></details>
         ${log.warmup ? renderWarmUp(ex, log.warmup) : ''}
         <div class="sets">${log.sets.map((set, i) => renderSet(ex, plan, i, set)).join('')}</div>
         <div class="ex-foot">
@@ -811,6 +847,7 @@
           <button class="pill swap" data-action="swap-open" data-ex="${ex.id}">No puedo hacerlo</button>
         </div>
         ${nextEx ? `<button class="next-ex" data-action="focus" data-ex="${nextEx.id}">${thumb(nextEx)}<span>Sigue: ${esc(nextEx.name)}</span><b>→</b></button>` : ''}
+        <details class="cue" data-ex="${ex.id}" ${cueOpen[ex.id] ?? !log.sets.some(x => x.done) ? 'open' : ''}><summary>Cómo armar y hacerlo</summary>${setupBlock(ex.id)}${gripBlock(ex.id)}<p>${esc(ex.cue)}</p>${formBlock(ex.id)}<p class="why">${esc(sug.reason)}</p></details>
       </div>`;
   }
 
@@ -821,6 +858,29 @@
       ? `<button class="chip pin on" data-action="pin" data-ex="${exId}" aria-pressed="true">${icon('pin')}<span class="num">Fijo ${kg} ${unit()}</span></button>`
       : `<button class="chip pin" data-action="pin" data-ex="${exId}" aria-pressed="false">${icon('pin')}<span>Fijar peso</span></button>`;
   }
+
+  // El peso de esta serie, para todos los ejercicios de la máquina. Otro toque lo quita.
+  function baseChip(exId) {
+    const kg = state.settings.baseKg;
+    return `<button class="chip pin ${kg ? 'on' : ''}" data-action="base-all" data-ex="${exId}" aria-pressed="${!!kg}">${icon('lift')}<span class="num">${kg ? `Todos parten en ${kg} ${unit()}` : 'Usar este peso en todos'}</span></button>`;
+  }
+
+  // Tarjeta de Rutinas: con qué peso parte toda la rutina.
+  function baseCard() {
+    const kg = state.settings.baseKg;
+    return `
+      <section class="card base-card">
+        <div><h3>Peso inicial</h3><p class="hint">${kg ? 'Todos los ejercicios de la máquina parten con este peso. Mancuernas y barra no.' : 'Pon un peso y todos los ejercicios de la máquina parten con él.'}</p></div>
+        <div class="stepper">
+          <button data-action="base-" aria-label="Menos peso inicial">−</button>
+          <label><input class="num" type="number" inputmode="decimal" min="0" step="0.5" data-base value="${kg ?? ''}" placeholder="—" aria-label="Peso inicial"><span class="unit">${unit()}</span></label>
+          <button data-action="base+" aria-label="Más peso inicial">+</button>
+        </div>
+        ${kg ? '<button class="pill" data-action="base-off">Quitar</button>' : ''}
+      </section>`;
+  }
+  const FIRST_BASE_KG = 25;   // lo que pone el primer toque en − o +
+  function changeBase(kg) { Logic.setBaseKg(state, kg); commit(); render(); }
 
   // Orden de cada serie: hacerla → tocar ✓ → descansar (el contador parte solo al tocar ✓).
   function restSteps(rest) {
@@ -867,12 +927,18 @@
 
   /* ---------- hojas: ficha de ejercicio y lista de la sesión ---------- */
 
+  let drawnSheet = null;
   function renderSheet() {
     document.body.classList.toggle('sheet-open', !!sheet);
     $sheet.classList.toggle('open', !!sheet);
     if (!sheet) { $sheet.innerHTML = ''; return; }
+    // La misma hoja redibujada (ej. al marcar un ejercicio) se queda donde estaba.
+    const redraw = drawnSheet === sheet;
+    const scroll = redraw ? $sheet.querySelector('.sheet-body')?.scrollTop : 0;
+    drawnSheet = sheet;
     $sheet.innerHTML = `<div class="sheet-backdrop" data-action="close-sheet"></div>
-      <div class="sheet-body" role="dialog" aria-modal="true">${sheet.type === 'pilates' ? pilatesDetailHTML(sheet.id) : sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
+      <div class="sheet-body ${redraw ? 'still' : ''}" role="dialog" aria-modal="true">${sheet.type === 'pilates' ? pilatesDetailHTML(sheet.id) : sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'builder' ? builderHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
+    if (scroll) $sheet.querySelector('.sheet-body').scrollTop = scroll;
   }
 
   // Cómo armar la máquina: estación + accesorio (+ pasos si full).
@@ -1365,11 +1431,36 @@
 
   /* ---------- progreso (historial) ---------- */
 
+  const canShare = () => !!(window.AndroidBridge || navigator.share);
+
+  function summaryCard() {
+    const list = Logic.exerciseProgress(state);
+    const n = change => list.filter(p => p.change === change).length;
+    const compared = n('up') + n('same') + n('down');
+    return `
+      <section class="card summary">
+        <span class="eyebrow">Resumen · ${plural(state.history.length, 'entreno')}</span>
+        ${compared ? `<div class="sum-row">
+          <span><b class="num change-up">${n('up')}</b> subieron</span>
+          <span><b class="num">${n('same')}</b> igual</span>
+          <span><b class="num change-down">${n('down')}</b> bajaron</span>
+        </div>
+        <p class="hint">Ejercicios hechos 2 veces o más: última vez comparada con la primera.</p>`
+        : '<p class="hint">Cuando repitas un ejercicio, aquí se ve si subiste.</p>'}
+        <div class="btn-row">
+          <button class="btn primary" data-action="summary-copy">Copiar resumen</button>
+          ${canShare() ? '<button class="btn" data-action="summary-share">Compartir</button>' : ''}
+        </div>
+        <details><summary>Ver el texto</summary><pre>${esc(Logic.summaryText(state))}</pre></details>
+      </section>`;
+  }
+
   function renderHistory() {
     if (!state.history.length) {
       $view.innerHTML = `<div class="empty">${icon('history')}<p>Aún no hay entrenos</p></div>`;
       return;
     }
+    const firstTime = Object.fromEntries(Logic.exerciseProgress(state).filter(p => p.count > 1).map(p => [p.id, p.first]));
     const trends = Logic.EXERCISES.map(ex => {
       const pts = Logic.trend(state, ex.id);
       if (!pts.length) return '';
@@ -1377,6 +1468,7 @@
       return `
       <div class="trend">
         <div class="trend-head">${thumb(ex)}<div><h3>${esc(ex.name)}</h3><span class="num now">${ex.bodyweight ? `${Math.min(...last.reps)} reps` : `${last.kg} ${unit()}`}</span></div></div>
+        ${firstTime[ex.id] ? `<p class="hint num">Primera vez: ${esc(firstTime[ex.id])}</p>` : ''}
         ${sparkline(pts.map(p => p.value))}
       </div>`;
     }).join('');
@@ -1386,7 +1478,7 @@
         const ex = Logic.findExercise(id);
         const log = s.exercises[id];
         if (!log) return '';
-        const text = log.skipped ? 'saltado' : log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' · ') || '—';
+        const text = log.skipped ? 'saltado' : log.sets.filter(x => x.done).map(x => fmtSet(ex, x)).join(' · ') || 'no hecho';
         const extra = `${log.rir != null ? ` · ${rirLabel(log.rir)} sobraban` : ''}${log.pain ? ' · <span class="change-down">dolor</span>' : ''}`;
         return `<div class="line"><span>${esc(ex.name)}</span><span class="num">${esc(text)}${extra}</span></div>`;
       }).join('');
@@ -1403,6 +1495,7 @@
       `<div class="line"><span>${fmtDate(l.date)}</span><span>Nivel ${l.from} → ${l.to}</span></div>`).join('');
 
     $view.innerHTML = `
+      ${summaryCard()}
       ${strengthCard()}
       <div class="section-title">Por ejercicio</div>
       <div class="history">${trends}</div>
@@ -1617,10 +1710,12 @@
     start: el => {
       const variant = el.dataset.variant;
       const r = Logic.recovery(state);
-      if (!state.active && r.resting && !confirm(`Pasaron ${r.hoursSince} h desde tu último entrenamiento. Los músculos necesitan ${Logic.RECOVERY_HOURS} h (faltan ${r.hoursLeft} h). ¿Empezar igual?`)) return;
+      // Una rutina propia solo avisa si repite músculos: espalda un día y pecho al otro no se estorban.
+      const tired = !Logic.isCustom(variant) || Logic.tiredMuscles(state, Logic.routine(state, variant)).length > 0;
+      if (!state.active && r.resting && tired && !confirm(`Pasaron ${r.hoursSince} h desde tu último entrenamiento. Los músculos necesitan ${Logic.RECOVERY_HOURS} h (faltan ${r.hoursLeft} h). ¿Empezar igual?`)) return;
       if (state.active) {
         const p = Logic.progress(state.active);
-        if (!confirm(`${state.active.label} está sin terminar (${p.done} de ${p.total} series). ¿Borrarlo sin guardar y empezar ${Logic.routineLabel(variant, state.level)}?`)) return;
+        if (!confirm(`${state.active.label} está sin terminar (${p.done} de ${p.total} series). ¿Borrarlo sin guardar y empezar ${Logic.routineLabel(variant, state.level, state)}?`)) return;
         stopRest();
       }
       Logic.startSession(state, variant);
@@ -1717,6 +1812,41 @@
       render();
     },
     muscle: el => { bodyMuscle = bodyMuscle === el.dataset.muscle && tab === 'body' ? null : el.dataset.muscle; if (tab !== 'body') goTab('body'); else render(); },
+    'base-': () => changeBase(state.settings.baseKg ? Logic.stackMove(state.settings.baseKg, -1) : FIRST_BASE_KG),
+    'base+': () => changeBase(state.settings.baseKg ? Logic.stackMove(state.settings.baseKg, 1) : FIRST_BASE_KG),
+    'base-off': () => { changeBase(null); toast('Peso inicial quitado'); },
+    'base-all': el => {
+      if (state.settings.baseKg) { changeBase(null); toast('Peso inicial quitado'); return; }
+      const { sets } = state.active.exercises[el.dataset.ex];
+      const { kg } = sets.find(x => !x.done) || sets[sets.length - 1];
+      if (!(Number(kg) > 0)) { toast('Primero pon el peso en la serie'); return; }
+      changeBase(kg);
+      toast(`Todos los ejercicios de la máquina parten en ${kg} ${state.settings.unit}`);
+    },
+
+    'routine-new': () => openBuilder({ id: null, name: '', groups: [], ids: [] }),
+    'routine-edit': el => {
+      const r = Logic.customRoutine(state, el.dataset.variant);
+      const groups = Object.keys(Logic.MUSCLE_GROUPS).filter(g => r.ids.some(id => Logic.MUSCLE_GROUPS[g].slots.includes(Logic.findExercise(id).slot)));
+      openBuilder({ id: r.id, name: r.name, groups, ids: [...r.ids] });
+    },
+    'routine-group': el => { draft.groups = toggled(draft.groups, el.dataset.group); renderSheet(); },
+    'routine-ex': el => { draft.ids = toggled(draft.ids, el.dataset.ex); renderSheet(); },
+    'routine-save': () => {
+      const r = Logic.saveRoutine(state, { ...draft, name: draft.name.trim() || defaultName() });
+      commit();
+      closeSheet();
+      render();
+      toast(`Rutina guardada: ${r.name}`);
+    },
+    'routine-delete': () => {
+      if (!confirm('¿Borrar esta rutina? Los entrenos que ya hiciste con ella se conservan.')) return;
+      Logic.deleteRoutine(state, draft.id);
+      commit();
+      closeSheet();
+      render();
+    },
+
     pin: el => {
       const id = el.dataset.ex;
       if (Logic.pinnedKg(state, id) != null) { Logic.pinKg(state, id, null); commit(); render(); toast('Peso fijo quitado'); return; }
@@ -1873,6 +2003,30 @@
       commit(); render();
     },
 
+    'summary-copy': async () => {
+      const text = Logic.summaryText(state);
+      try {
+        // En el APK la página es un archivo local y el navegador no deja copiar: lo hace la app nativa.
+        if (window.AndroidBridge) window.AndroidBridge.copyText(text);
+        else await navigator.clipboard.writeText(text);
+        toast('Resumen copiado');
+      } catch (err) {
+        console.error('No se pudo copiar el resumen:', err);
+        toast('No se pudo copiar. Abre "Ver el texto" y cópialo a mano.');
+      }
+    },
+    'summary-share': async () => {
+      const text = Logic.summaryText(state);
+      try {
+        if (window.AndroidBridge) window.AndroidBridge.shareText(text);
+        else await navigator.share({ text });
+      } catch (err) {
+        if (err.name === 'AbortError') return;   // cerró el menú sin elegir
+        console.error('No se pudo compartir el resumen:', err);
+        toast('No se pudo compartir. Usa "Copiar resumen".');
+      }
+    },
+
     export: () => {
       const json = JSON.stringify(state, null, 2);
       // Dentro del APK de Android no hay descargas: la app nativa guarda el archivo en Descargas.
@@ -1991,6 +2145,7 @@
   document.addEventListener('contextmenu', e => { if (e.target.closest('.check')) e.preventDefault(); });
 
   document.addEventListener('input', e => {
+    if (e.target.id === 'routine-name') { draft.name = e.target.value; return; }
     if (e.target.id !== 'cat-query') return;
     catalogView.query = e.target.value;
     filterCatalog();
@@ -2000,6 +2155,7 @@
   document.addEventListener('change', e => {
     const el = e.target;
     if (el.dataset.setting) return changeSetting(el.dataset.setting, el.value);
+    if ('base' in el.dataset) return changeBase(el.value);
     if (el.dataset.gear) return changeGear(el.dataset.gear, el.value);
     if (el.dataset.equip) {
       state.settings.equip[el.dataset.equip] = el.checked;
@@ -2009,15 +2165,41 @@
     if (el.dataset.wu && state.active) {
       const raw = el.value.trim();
       Logic.updateWarmUp(state, el.dataset.wu, { kg: raw === '' ? null : Math.max(0, Number(raw)) });
-      commit();
-      return render();
+      return commit();
     }
     if (!el.dataset.field || !state.active) return;
     const raw = el.value.trim();
+    const { ex, field } = el.dataset;
+    if (field === 'reps' && raw === '') return syncSets(ex);   // repeticiones en blanco: vuelve el número anterior
     const value = raw === '' ? null : Math.max(0, Number(raw));
-    Logic.updateSet(state, el.dataset.ex, Number(el.dataset.i), { [el.dataset.field]: value });
+    Logic.updateSet(state, ex, Number(el.dataset.i), { [field]: value });
     commit();
-    render();
+    // Con pesos libres cambia el dibujo de los discos: ahí sí se redibuja todo.
+    if (field === 'kg' && !Logic.onStack(state, ex)) render(); else syncSets(ex);
+  });
+
+  /* Pone en pantalla los números guardados sin redibujar. El campo se guarda justo cuando el dedo
+     toca otro botón: si se redibujara, ese botón desaparecería a medio toque y el toque se perdería. */
+  function syncSets(exId) {
+    const log = state.active.exercises[exId];
+    const { reps: [lowest] } = Logic.planFor(Logic.findExercise(exId), state.active.level);
+    document.querySelectorAll(`.set [data-field][data-ex="${exId}"]`).forEach(input => {
+      const set = log.sets[input.dataset.i];
+      input.value = set[input.dataset.field] ?? '';
+      input.closest('.set').classList.toggle('low', set.done && set.reps < lowest);
+    });
+    const warm = document.querySelector(`[data-wu="${exId}"]`);
+    if (warm && log.warmup) warm.value = log.warmup.kg ?? '';
+  }
+
+  // Al tocar un número queda seleccionado: lo que escribes lo reemplaza. Enter cierra el teclado.
+  document.addEventListener('focusin', e => {
+    if (e.target.matches('.stepper input')) setTimeout(() => e.target.select(), 0);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.stepper input')) e.target.blur(); });
+  document.addEventListener('click', e => {
+    const title = e.target.closest('.cue > summary');
+    if (title) cueOpen[title.parentElement.dataset.ex] = !title.parentElement.open;
   });
 
   function changeSetting(key, raw) {

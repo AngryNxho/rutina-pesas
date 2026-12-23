@@ -221,6 +221,7 @@ const Logic = (() => {
      slot: grupo de movimiento (en cada sesión hay uno de cada grupo)
      kind: compound (varios músculos, más peso) · accessory (un músculo) · core
      bwReps: ejercicios sin peso → rango de repeticiones propio
+     sub: reemplazo preferido cuando falta su pieza (el mismo movimiento con otra cosa)
      oneArm: se hace con un brazo y luego el otro (se anota lo de un brazo) */
   const SLOTS = {
     pushH: 'Empuje de pecho', pullV: 'Jalón', pushV: 'Hombros', pullH: 'Remo',
@@ -257,7 +258,7 @@ const Logic = (() => {
     { id: 'single_arm_curl', slot: 'biceps', kind: 'accessory', equip: 'low', oneArm: true, primary: ['biceps'], secondary: ['forearms'], name: 'Curl a un brazo', cue: 'Polea baja, una manilla. Gira la palma hacia arriba mientras subes. Codo quieto. Anota las de un brazo.' },
     // Antebrazo
     { id: 'reverse_curl', slot: 'forearms', kind: 'accessory', equip: 'low', primary: ['forearms'], secondary: ['biceps'], name: 'Curl invertido', cue: 'Polea baja, barra agarrada con las palmas hacia abajo. Sube como un curl, codos pegados al cuerpo. Usa menos peso que en el curl normal.' },
-    { id: 'rope_hammer_curl', slot: 'forearms', kind: 'accessory', equip: 'low', primary: ['forearms', 'biceps'], secondary: [], name: 'Curl martillo con cuerda', cue: 'Polea baja con cuerda (o manilla estrecha), palmas mirándose. Codos quietos al lado del cuerpo.' },
+    { id: 'rope_hammer_curl', sub: 'db_hammer_curl', slot: 'forearms', kind: 'accessory', equip: 'low', primary: ['forearms', 'biceps'], secondary: [], name: 'Curl martillo con cuerda', cue: 'Polea baja con cuerda (o manilla estrecha), palmas mirándose. Codos quietos al lado del cuerpo.' },
     { id: 'wrist_curl', slot: 'forearms', kind: 'accessory', equip: 'low', primary: ['forearms'], secondary: [], name: 'Curl de muñeca', cue: 'Sentado frente a la polea baja, antebrazos apoyados en los muslos, palmas hacia arriba y muñecas fuera de las rodillas. Solo se mueve la muñeca: baja la barra y súbela.' },
     // Tríceps
     { id: 'triceps_pushdown', slot: 'triceps', kind: 'accessory', equip: 'high', primary: ['triceps'], secondary: [], name: 'Tríceps en polea alta', cue: 'Polea alta. Empuja la cuerda o barra hacia abajo, codos quietos.' },
@@ -342,6 +343,21 @@ const Logic = (() => {
   // 48 h de descanso, pero no cambia qué día toca ni cuenta para subir de nivel.
   const FREE_DAY = ['db_floor_press', 'bb_row', 'bb_press', 'kb_row', 'db_rear_fly', 'bb_curl', 'db_hammer_curl', 'db_lying_triceps', 'ab_wheel'];
   const SIDE_DAYS = { BW: { name: 'Sin máquina', ids: BODYWEIGHT_DAY }, FREE: { name: 'Pesos libres', ids: FREE_DAY } };
+  // Solo A y B alternan y cuentan para el nivel. Las demás rutinas (sin máquina, pesos libres, propias) no.
+  const isMainDay = variant => variant === 'A' || variant === 'B';
+
+  /* Rutinas propias: state.routines = [{ id: 'C:…', name, ids }]. Grupos para elegir por músculo. */
+  const CUSTOM_PREFIX = 'C:';
+  const isCustom = variant => String(variant).startsWith(CUSTOM_PREFIX);
+  const MUSCLE_GROUPS = {
+    back: { name: 'Espalda', slots: ['pullV', 'pullH', 'extra'] },
+    biceps: { name: 'Bíceps', slots: ['biceps'] },
+    forearms: { name: 'Antebrazos', slots: ['forearms'] },
+    chest: { name: 'Pecho', slots: ['pushH'] },
+    shoulders: { name: 'Hombros', slots: ['pushV'] },
+    triceps: { name: 'Tríceps', slots: ['triceps'] },
+    core: { name: 'Abdomen', slots: ['core'] },
+  };
   const LEGACY_LABELS = { A: 'Día A', B: 'Día B', BW: 'Sin máquina' };
 
   /* Evaluación al terminar: cuántas repeticiones más salían en la última serie. */
@@ -355,8 +371,10 @@ const Logic = (() => {
 
   const DEFAULT_SETTINGS = {
     unit: 'kg', bodyweight: null, height: null,
-    // Parte de la base: todo menos la barra de dominadas, que la BH G152X no trae.
-    equip: Object.fromEntries(Object.keys(EQUIPMENT).map(k => [k, k !== 'pullbar'])),
+    baseKg: null,   // peso con que parten todos los ejercicios de la máquina (null = el sugerido)
+    // Parte de la base: todo menos la barra de dominadas y la cuerda, que en el gimnasio no están.
+    equip: Object.fromEntries(Object.keys(EQUIPMENT).map(k => [k, !['pullbar', 'rope'].includes(k)])),
+    ropeReviewed: true,   // false o ausente = guardado anterior a la 3.15, cuando la cuerda venía encendida
     gear: GEAR_DEFAULT,
     section: 'pesas',   // qué se ve en Rutinas: pesas | pilates
   };
@@ -364,7 +382,7 @@ const Logic = (() => {
   /* ---------- guardado ---------- */
 
   function emptyState() {
-    return { version: 2, settings: structuredClone(DEFAULT_SETTINGS), level: 1, levelHistory: [], history: [], active: null, pendingEval: null, deloads: [], deloadSnooze: null, skips: [], lastBackup: null, pinned: {}, pullup: { stage: 0, log: [] }, pilates: Pilates.empty() };
+    return { version: 2, settings: structuredClone(DEFAULT_SETTINGS), level: 1, levelHistory: [], history: [], active: null, pendingEval: null, deloads: [], deloadSnooze: null, skips: [], lastBackup: null, pinned: {}, routines: [], pullup: { stage: 0, log: [] }, pilates: Pilates.empty() };
   }
 
   function load() {
@@ -397,13 +415,16 @@ const Logic = (() => {
         variant,
         level: s.level || 1,
         // Las sesiones guardadas traen la etiqueta vieja (en inglés): se regenera.
-        label: variant ? routineLabel(variant, s.level || 1) + (s.deload ? ' · Descarga' : '') : (s.label || LEGACY_LABELS[variant] || variant),
+        label: variant && !isCustom(variant) ? routineLabel(variant, s.level || 1) + (s.deload ? ' · Descarga' : '') : (s.label || LEGACY_LABELS[variant] || variant),
         order: (s.order || Object.keys(s.exercises)).filter(id => BY_ID[id]),
       };
     };
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     settings.equip = { ...DEFAULT_SETTINGS.equip, ...((data.settings && data.settings.equip) || {}) };
+    // Se apaga una sola vez: si después la enciendes en Ajustes, queda encendida.
+    if (!(data.settings && data.settings.ropeReviewed)) { settings.equip.rope = false; settings.ropeReviewed = true; }
     settings.gear = cleanGear(settings.gear);
+    settings.baseKg = Number(settings.baseKg) > 0 ? Number(settings.baseKg) : null;
     if (settings.section !== 'pilates') settings.section = 'pesas';
     const level = Math.min(Math.max(Number(data.level) || 1, 1), LEVELS.length);
     return {
@@ -419,6 +440,7 @@ const Logic = (() => {
       skips: cleanSkips(data.skips),
       lastBackup: data.lastBackup || null,
       pinned: cleanPinned(data.pinned),
+      routines: cleanRoutines(data.routines),
       pullup: cleanPullup(data.pullup),
       pilates: Pilates.clean(data.pilates),
     };
@@ -442,8 +464,56 @@ const Logic = (() => {
     return state.pinned[exId] ?? null;
   }
   const pinnedKg = (state, exId) => (state.pinned && state.pinned[exId]) ?? null;
-  // Peso con que parte cada serie: el fijo si hay, si no el sugerido.
-  const startKg = (state, exId, sug) => pinnedKg(state, exId) ?? sug.kg;
+  /* Peso inicial de toda la rutina: vale para lo que usa la torre de pesas de la máquina.
+     Mancuernas, barra y pesa rusa no: tienen sus propios pesos (25 kg serían 25 en cada mano). */
+  const onStack = (state, exId) => !BY_ID[exId].bodyweight && !loadsFor(state, exId);
+  // Peso con que parte cada serie: el fijo del ejercicio, el inicial de la rutina o el sugerido.
+  const startKg = (state, exId, sug) => pinnedKg(state, exId) ?? (onStack(state, exId) ? state.settings.baseKg : null) ?? sug.kg;
+
+  // Cambia el peso inicial. Si hay un entreno abierto, también las series sin hacer de los ejercicios sin peso fijo.
+  function setBaseKg(state, kg) {
+    const base = Number(kg) > 0 ? Number(kg) : null;
+    state.settings.baseKg = base;
+    if (base == null || !state.active) return base;
+    for (const [id, log] of Object.entries(state.active.exercises)) {
+      if (!onStack(state, id) || pinnedKg(state, id) != null) continue;
+      log.sets.forEach(s => { if (!s.done) s.kg = base; });
+      if (log.warmup && !log.warmup.done) log.warmup.kg = warmUpKg(state, base, id);
+    }
+    return base;
+  }
+
+  /* ---------- rutinas propias ---------- */
+
+  const cleanIds = ids => [...new Set(Array.isArray(ids) ? ids : [])].filter(id => BY_ID[id]);
+  const cleanRoutines = raw => (Array.isArray(raw) ? raw : [])
+    .filter(r => r && isCustom(r.id) && cleanIds(r.ids).length)
+    .map(r => ({ id: r.id, name: String(r.name || 'Mi rutina'), ids: cleanIds(r.ids) }));
+  const customRoutine = (state, variant) => state.routines.find(r => r.id === variant) || null;
+
+  // Ejercicios de los grupos elegidos que se pueden hacer con el equipo que hay.
+  function exercisesInGroups(state, groups) {
+    const slots = groups.flatMap(g => MUSCLE_GROUPS[g].slots);
+    return EXERCISES.filter(ex => slots.includes(ex.slot) && available(state, ex)).map(ex => ex.id);
+  }
+
+  // Crea una rutina, o reemplaza la que tenga ese id.
+  function saveRoutine(state, { id = null, name, ids }) {
+    const clean = { id: id || CUSTOM_PREFIX + cryptoId(), name: String(name || '').trim() || 'Mi rutina', ids: cleanIds(ids) };
+    if (!clean.ids.length) throw new Error('La rutina necesita al menos un ejercicio.');
+    const i = state.routines.findIndex(r => r.id === clean.id);
+    if (i < 0) state.routines.push(clean); else state.routines[i] = clean;
+    return clean;
+  }
+  // Los entrenos ya hechos con esa rutina se conservan: guardan su nombre y sus ejercicios.
+  function deleteRoutine(state, id) { state.routines = state.routines.filter(r => r.id !== id); }
+
+  // Músculos principales de esos ejercicios que ya se entrenaron en las últimas 48 h.
+  function tiredMuscles(state, ids, now = Date.now()) {
+    const recent = state.history.filter(s => now - new Date(s.finishedAt || s.date).getTime() < RECOVERY_HOURS * 3600e3);
+    const worked = new Set(recent.flatMap(s => musclesOf(doneExercises(s)).primary));
+    return musclesOf(ids).primary.filter(m => worked.has(m));
+  }
 
   // Segundos desde que empezó la sesión hasta que terminó (o hasta ahora si sigue abierta).
   function sessionSeconds(session, now = Date.now()) {
@@ -484,18 +554,23 @@ const Logic = (() => {
      se cambia por otro del mismo grupo (primero los de la biblioteca en orden).
      En los días A y B el reemplazo nunca es un ejercicio sin equipo. */
   function routine(state, variant, level = state.level) {
-    const ids = SIDE_DAYS[variant] ? SIDE_DAYS[variant].ids : LEVELS[level - 1].days[variant];
+    const own = SIDE_DAYS[variant] || customRoutine(state, variant);
+    if (isCustom(variant) && !own) return [];   // rutina borrada
+    const ids = own ? own.ids : LEVELS[level - 1].days[variant];
     const out = [];
     for (const id of ids) {
       const ex = BY_ID[id];
       if (available(state, ex) && !out.includes(id)) { out.push(id); continue; }
-      const alt = EXERCISES.find(e => e.slot === ex.slot && (variant === 'BW' || e.equip !== 'none') && available(state, e) && !out.includes(e.id) && !ids.includes(e.id));
+      const fits = e => available(state, e) && !out.includes(e.id) && !ids.includes(e.id);
+      if (ex.sub && fits(BY_ID[ex.sub])) { out.push(ex.sub); continue; }
+      const alt = EXERCISES.find(e => e.slot === ex.slot && (variant === 'BW' || e.equip !== 'none') && fits(e));
       if (alt) out.push(alt.id);
     }
     return out;
   }
 
-  function routineLabel(variant, level) {
+  function routineLabel(variant, level, state = null) {
+    if (isCustom(variant)) return (state && customRoutine(state, variant) || { name: 'Mi rutina' }).name;
     return SIDE_DAYS[variant] ? SIDE_DAYS[variant].name : `Nivel ${level} · Día ${variant}`;
   }
 
@@ -671,7 +746,7 @@ const Logic = (() => {
     const warmId = warmUpExercise(order);
     const exercises = Object.fromEntries(order.map(id => [id, newLog(state, id, level, { deload, warmup: id === warmId })]));
     state.active = {
-      id: cryptoId(), date: new Date(now).toISOString(), level, variant, label: routineLabel(variant, level) + (deload ? ' · Descarga' : ''),
+      id: cryptoId(), date: new Date(now).toISOString(), level, variant, label: routineLabel(variant, level, state) + (deload ? ' · Descarga' : ''),
       week: weekNumber(state, now), order, exercises, restEndAt: null, deload,
       bodyweight: state.settings.bodyweight || null,
     };
@@ -971,7 +1046,7 @@ const Logic = (() => {
     const level = state.level;
     const info = LEVELS[level - 1];
     const since = levelStart(state);
-    const sessions = state.history.filter(s => s.level === level && !SIDE_DAYS[s.variant] && !s.deload && s.id !== excludeId && s.date >= since);
+    const sessions = state.history.filter(s => s.level === level && isMainDay(s.variant) && !s.deload && s.id !== excludeId && s.date >= since);
     const ids = [...new Set([...routine(state, 'A', level), ...routine(state, 'B', level)])];
     const exercises = ids.map(id => ({ id, ...mastery(state, id, level, sessions) }));
     const mastered = exercises.filter(e => e.done).length;
@@ -1050,6 +1125,62 @@ const Logic = (() => {
       });
   }
 
+  /* ---------- resumen para exportar ---------- */
+
+  const setText = (ex, s) => ex.bodyweight ? `${s.reps}` : `${s.kg ?? '?'}×${s.reps}`;
+  const setsText = (ex, log) => log.sets.filter(s => s.done).map(s => setText(ex, s)).join(' · ');
+
+  /* Primera y última vez de cada ejercicio hecho. change compara la fuerza estimada
+     (o la serie más baja, si es sin peso). Con una sola vez no hay comparación: null. */
+  function exerciseProgress(state) {
+    return EXERCISES.map(ex => {
+      const logs = state.history.map(s => s.exercises[ex.id]).filter(l => l && !l.skipped && l.sets.some(x => x.done));
+      if (!logs.length) return null;
+      const score = log => ex.bodyweight ? Math.min(...log.sets.filter(s => s.done).map(s => s.reps)) : estimatedMax(log);
+      const first = logs[0], last = logs[logs.length - 1];
+      const a = score(first), b = score(last);
+      const change = logs.length < 2 || a == null || b == null ? null : b > a ? 'up' : b < a ? 'down' : 'same';
+      return { id: ex.id, name: ex.name, count: logs.length, first: setsText(ex, first), last: setsText(ex, last), change };
+    }).filter(Boolean);
+  }
+
+  function sessionLines(session, unit) {
+    const day = new Date(session.date).toLocaleDateString('sv-SE');   // aaaa-mm-dd, en hora local
+    const head = [
+      day, session.label,
+      session.finishedAt && `${Math.round(sessionSeconds(session) / 60)} min`,
+      `${Math.round(sessionVolume(session))} ${unit} levantados`,
+      session.effort != null && `esfuerzo: ${EFFORT_OPTIONS[session.effort].toLowerCase()}`,
+    ].filter(Boolean).join(' | ');
+    const rows = session.order.filter(id => session.exercises[id]).map(id => {
+      const ex = BY_ID[id], log = session.exercises[id];
+      const rir = RIR_OPTIONS.find(o => o.value === log.rir);
+      const done = log.sets.filter(s => s.done).length;
+      const text = log.skipped ? 'saltado' : !done ? 'no hecho' : [
+        setsText(ex, log),
+        done < log.sets.length && `${done} de ${log.sets.length} series`,
+        rir && `sobraban ${rir.label}`,
+        log.pain && 'con dolor',
+      ].filter(Boolean).join(' | ');
+      const from = BY_ID[log.swappedFrom];
+      return `- ${ex.name}${from ? ` (en vez de ${from.name})` : ''}: ${text}`;
+    });
+    return [head, ...rows].join('\n');
+  }
+
+  // Todo el historial en texto, para pegarlo en un chat. El entreno más nuevo va primero.
+  function summaryText(state) {
+    const { unit } = state.settings;
+    const word = { up: 'subió', down: 'bajó', same: 'igual' };
+    const progress = exerciseProgress(state).map(p =>
+      `- ${p.name}: ${p.count === 1 ? `${p.last} | 1 vez` : `${p.first} → ${p.last} | ${p.count} veces${p.change ? ` | ${word[p.change]}` : ''}`}`);
+    return [
+      `RESUMEN DE PESAS\nNivel ${state.level} (${levelInfo(state.level).name}) | entrenos: ${state.history.length}\nCada serie es peso en ${unit} × repeticiones. Sin peso: solo repeticiones.`,
+      `PROGRESO (primera vez → última vez)\n${progress.join('\n')}`,
+      `ENTRENOS\n${state.history.slice().reverse().map(s => sessionLines(s, unit)).join('\n\n')}`,
+    ].join('\n\n');
+  }
+
   /* ---------- descanso entre sesiones ----------
      El músculo se recupera y crece en las ~48 h después de entrenarlo. A y B trabajan
      los mismos músculos, así que entre dos sesiones cualquiera tienen que pasar 48 h. */
@@ -1118,7 +1249,7 @@ const Logic = (() => {
   function deloadStatus(state, now = Date.now()) {
     const active = activeDeload(state, now);
     if (active) return { active, suggested: false, reason: null };
-    const real = state.history.filter(s => !s.deload && !SIDE_DAYS[s.variant]);
+    const real = state.history.filter(s => !s.deload && isMainDay(s.variant));
     const lastDeload = state.deloads[state.deloads.length - 1];
     const deloadEnd = lastDeload && (lastDeload.endedAt || lastDeload.end);
     // Una pausa de 7 días o más ya descansó el cuerpo: el conteo parte en la sesión siguiente a la última pausa.
@@ -1135,7 +1266,7 @@ const Logic = (() => {
     const idx = [];
     for (let i = state.history.length - 1; i >= 0 && idx.length < 2; i--) {
       const s = state.history[i];
-      if (!s.deload && !SIDE_DAYS[s.variant]) idx.push(i);
+      if (!s.deload && isMainDay(s.variant)) idx.push(i);
     }
     // Después de una descarga solo cuentan las sesiones posteriores a su fin.
     const after = i => sinceDate === deloadEnd ? state.history[i].date > sinceDate : state.history[i].date >= sinceDate;
@@ -1468,10 +1599,10 @@ const Logic = (() => {
     findExercise, levelInfo, available, planFor, routine, routineLabel, musclesOf, nextVariant, upcoming, skipDay, restToday, undoableSkip, undoSkip, weekNumber, lastLog, suggest,
     startSession, addExercise, addable, updateSet, markDone, unmarkDone, addSet, removeSet, progress, currentExerciseId, doneExercises, finishSession,
     evaluateSession, skipEvaluation, levelStatus, setLevel, newInNextLevel,
-    sessionVolume, estimatedMax, strengthTable, trend,
+    sessionVolume, estimatedMax, strengthTable, trend, exerciseProgress, summaryText,
     WARMUP_REPS, WARMUP_REST, RECOVERY_HOURS, DELOAD_WEEKS, BACKUP_EVERY,
     formFor, gripFor, GRIP, alternatives, swapExercise, warmUpKg, updateWarmUp, recovery, compareDays, activeDeload, deloadStatus, startDeload, endDeload, snoozeDeload, backupDue,
-    pinKg, pinnedKg, sessionSeconds, assemblyFor, muscleMap, catalog,
+    pinKg, pinnedKg, startKg, onStack, setBaseKg, MUSCLE_GROUPS, isCustom, customRoutine, exercisesInGroups, saveRoutine, deleteRoutine, tiredMuscles, sessionSeconds, assemblyFor, muscleMap, catalog,
     PULLUP, pullupStatus, logPullup, setPullupStage,
   };
 })();
