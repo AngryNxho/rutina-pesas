@@ -285,6 +285,7 @@ const Logic = (() => {
      Cada nivel trae sus ejercicios (día A y día B se alternan) y su forma de trabajar.
      Prioridad pedida: espalda, bíceps y antebrazo. Cada sesión tiene 2–3 de espalda,
      1 de bíceps y 1 de antebrazo; pecho, hombro, tríceps y abdomen con 1 cada uno.
+     Los días A y B no llevan ejercicios sin equipo (flexiones, fondos en banco): esos van en BODYWEIGHT_DAY.
      Se sube cuando se cumple levelStatus(): sesiones mínimas + 75% de los ejercicios dominados
      + sin dolor en las últimas 2 sesiones. */
   const LEVELS = [
@@ -294,7 +295,7 @@ const Logic = (() => {
       minSessions: 6,
       days: {
         A: ['chest_press', 'lat_pulldown', 'seated_row', 'shoulder_press', 'cable_curl', 'reverse_curl', 'triceps_pushdown', 'knee_raise'],
-        B: ['incline_pushup', 'close_pulldown', 'wide_row', 'reverse_pec_deck', 'cable_curl', 'rope_hammer_curl', 'triceps_pushdown', 'knee_raise'],
+        B: ['chest_press', 'close_pulldown', 'wide_row', 'reverse_pec_deck', 'cable_curl', 'rope_hammer_curl', 'triceps_pushdown', 'knee_raise'],
       },
     },
     {
@@ -303,16 +304,16 @@ const Logic = (() => {
       minSessions: 8,
       days: {
         A: ['chest_press', 'lat_pulldown', 'seated_row', 'shoulder_press', 'cable_curl', 'wrist_curl', 'overhead_triceps_ext', 'knee_raise'],
-        B: ['incline_pushup', 'reverse_grip_pulldown', 'wide_row', 'face_pull', 'single_arm_curl', 'rope_hammer_curl', 'triceps_pushdown', 'knee_raise'],
+        B: ['chest_press', 'reverse_grip_pulldown', 'wide_row', 'face_pull', 'single_arm_curl', 'rope_hammer_curl', 'triceps_pushdown', 'knee_raise'],
       },
     },
     {
-      name: 'Un brazo', goal: 'Ejercicios a un brazo para emparejar los dos lados; flexiones en el suelo.',
+      name: 'Un brazo', goal: 'Ejercicios a un brazo para emparejar los dos lados.',
       plan: { compound: { sets: 3, reps: [8, 12], rest: 90 }, accessory: { sets: 3, reps: [10, 15], rest: 60 }, core: { sets: 3, rest: 60 } },
       minSessions: 10,
       days: {
         A: ['chest_press', 'single_arm_pulldown', 'single_arm_row', 'cable_lateral_raise', 'cable_curl', 'reverse_curl', 'overhead_triceps_ext', 'knee_raise'],
-        B: ['floor_pushup', 'lat_pulldown', 'seated_row', 'reverse_pec_deck', 'single_arm_curl', 'wrist_curl', 'bench_dip', 'knee_raise'],
+        B: ['chest_press', 'lat_pulldown', 'seated_row', 'reverse_pec_deck', 'single_arm_curl', 'wrist_curl', 'triceps_pushdown', 'knee_raise'],
       },
     },
     {
@@ -321,7 +322,7 @@ const Logic = (() => {
       minSessions: 12,
       days: {
         A: ['chest_press', 'lat_pulldown', 'seated_row', 'shoulder_press', 'cable_curl', 'wrist_curl', 'dip', 'knee_raise'],
-        B: ['floor_pushup', 'negative_pullup', 'single_arm_row', 'straight_arm_pulldown', 'single_arm_curl', 'rope_hammer_curl', 'overhead_triceps_ext', 'knee_raise'],
+        B: ['chest_press', 'negative_pullup', 'single_arm_row', 'straight_arm_pulldown', 'single_arm_curl', 'rope_hammer_curl', 'overhead_triceps_ext', 'knee_raise'],
       },
     },
     {
@@ -330,7 +331,7 @@ const Logic = (() => {
       minSessions: null,
       days: {
         A: ['chest_press', 'negative_pullup', 'seated_row', 'upright_row', 'cable_curl', 'reverse_curl', 'dip', 'knee_raise'],
-        B: ['floor_pushup', 'close_pulldown', 'wide_row', 'face_pull', 'single_arm_curl', 'wrist_curl', 'triceps_pushdown', 'knee_raise'],
+        B: ['chest_press', 'close_pulldown', 'wide_row', 'face_pull', 'single_arm_curl', 'wrist_curl', 'triceps_pushdown', 'knee_raise'],
       },
     },
   ];
@@ -477,14 +478,15 @@ const Logic = (() => {
   }
 
   /* Ejercicios de una sesión. Si la máquina no tiene la parte que usa un ejercicio,
-     se cambia por otro del mismo grupo (primero los de la biblioteca en orden). */
+     se cambia por otro del mismo grupo (primero los de la biblioteca en orden).
+     En los días A y B el reemplazo nunca es un ejercicio sin equipo. */
   function routine(state, variant, level = state.level) {
     const ids = SIDE_DAYS[variant] ? SIDE_DAYS[variant].ids : LEVELS[level - 1].days[variant];
     const out = [];
     for (const id of ids) {
       const ex = BY_ID[id];
       if (available(state, ex) && !out.includes(id)) { out.push(id); continue; }
-      const alt = EXERCISES.find(e => e.slot === ex.slot && available(state, e) && !out.includes(e.id) && !ids.includes(e.id));
+      const alt = EXERCISES.find(e => e.slot === ex.slot && (variant === 'BW' || e.equip !== 'none') && available(state, e) && !out.includes(e.id) && !ids.includes(e.id));
       if (alt) out.push(alt.id);
     }
     return out;
