@@ -669,6 +669,27 @@
   .be-ex span:nth-child(2) { flex: 1; display: grid; }
   .be-ex small { color: var(--muted); }
   /* catálogo */
+  /* ---------- pilates ---------- */
+  .section-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); }
+  .section-switch button { min-height: 52px; border-radius: 15px; font-size: 18px; font-weight: 750; color: var(--muted); }
+  .section-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  .pil-home { display: grid; gap: var(--gutter); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+  .pil-home .day-top { grid-template-columns: 1fr auto; }
+  .pil-home .plan-row { grid-template-columns: 84px 1fr 18px; }
+  .pil-home .thumb { width: 84px; }
+  .pil-home .plan-text b { font-size: 17px; }
+  .pil-care { grid-column: 1 / -1; padding: 16px 18px; border-radius: var(--radius); border: 1px solid rgba(255,181,71,0.35); font-size: 16px; line-height: 1.45; }
+  .pil-care p { margin: 0; }
+  .pil-play { display: grid; gap: 18px; }
+  .pil-info { display: grid; gap: 14px; align-content: start; }
+  .pil-info h2 { margin: 0; font-size: 32px; line-height: 1.1; letter-spacing: -0.02em; }
+  .pil-dose { margin: 0; font-size: 22px; font-weight: 750; color: var(--accent); }
+  .pil-steps { margin: 0; padding-left: 26px; display: grid; gap: 10px; font-size: 18px; line-height: 1.45; }
+  .pil-steps li::marker { color: var(--accent); font-weight: 800; }
+  .pil-note { margin: 0; font-size: 17px; line-height: 1.45; color: #d3d5da; }
+  .pil-nav { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
+  @media (min-width: 900px) { .pil-play { grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr); } .pil-play .media { aspect-ratio: auto; min-height: calc(100vh - 170px); } }
+
   .catalog, .cat-tools { display: grid; gap: 14px; }
   .catalog { gap: 24px; }
   .catalog [hidden] { display: none; }
@@ -728,6 +749,7 @@
   <input type="file" id="importFile" accept="application/json" hidden>
 
   <script src="version.js"></script>
+  <script src="pilates.js"></script>
   <script src="logic.js"></script>
   <script src="body.js"></script>
   <script src="vendor/three.min.js"></script>

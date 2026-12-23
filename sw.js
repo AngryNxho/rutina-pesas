@@ -6,7 +6,7 @@
 importScripts('version.js');
 const CACHE = `upper-body-${APP_VERSION.name}`;
 const CORE = [
-  './', 'index.html', 'version.js', 'logic.js', 'body.js', 'machine3d.js', 'exercise3d.js', 'draw.js', 'ui.js',
+  './', 'index.html', 'version.js', 'pilates.js', 'logic.js', 'body.js', 'machine3d.js', 'exercise3d.js', 'draw.js', 'ui.js',
   'vendor/three.min.js', 'manifest.webmanifest',
   'img/bh/sel.jpg', 'img/bh/knob.jpg', 'img/bh/low.jpg', 'img/bh/high.jpg', 'img/bh/arms.jpg', 'img/bh/stack.jpg', 'img/bh/tower.jpg',
   'img/bh/shortbar.jpg', 'img/bh/longbar.jpg', 'img/bh/gear.jpg', 'img/bh/barend.jpg', 'img/bh/nut.jpg', 'img/bh/dbload.jpg', 'img/bh/small.jpg', 'img/bh/hex.jpg', 'img/bh/kettlebell.jpg', 'img/bh/wheel.jpg', 'img/bh/mat.jpg',

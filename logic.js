@@ -358,12 +358,13 @@ const Logic = (() => {
     // Parte de la base: todo menos la barra de dominadas, que la BH G152X no trae.
     equip: Object.fromEntries(Object.keys(EQUIPMENT).map(k => [k, k !== 'pullbar'])),
     gear: GEAR_DEFAULT,
+    section: 'pesas',   // qué se ve en Rutinas: pesas | pilates
   };
 
   /* ---------- guardado ---------- */
 
   function emptyState() {
-    return { version: 2, settings: structuredClone(DEFAULT_SETTINGS), level: 1, levelHistory: [], history: [], active: null, pendingEval: null, deloads: [], deloadSnooze: null, skips: [], lastBackup: null, pinned: {}, pullup: { stage: 0, log: [] } };
+    return { version: 2, settings: structuredClone(DEFAULT_SETTINGS), level: 1, levelHistory: [], history: [], active: null, pendingEval: null, deloads: [], deloadSnooze: null, skips: [], lastBackup: null, pinned: {}, pullup: { stage: 0, log: [] }, pilates: Pilates.empty() };
   }
 
   function load() {
@@ -403,6 +404,7 @@ const Logic = (() => {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     settings.equip = { ...DEFAULT_SETTINGS.equip, ...((data.settings && data.settings.equip) || {}) };
     settings.gear = cleanGear(settings.gear);
+    if (settings.section !== 'pilates') settings.section = 'pesas';
     const level = Math.min(Math.max(Number(data.level) || 1, 1), LEVELS.length);
     return {
       version: 2,
@@ -418,6 +420,7 @@ const Logic = (() => {
       lastBackup: data.lastBackup || null,
       pinned: cleanPinned(data.pinned),
       pullup: cleanPullup(data.pullup),
+      pilates: Pilates.clean(data.pilates),
     };
   }
 

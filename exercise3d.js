@@ -22,7 +22,7 @@ const Exercise3D = (() => {
          face: out = sentado de espaldas al respaldo · in = mirando la máquina · side = de lado
                towerOut / towerIn = en la torre, de espaldas a ella / mirándola
          d: distancia del maniquí al centro del asiento (o de la torre)
-     mode: cómo está el cuerpo (seated, standing, floorSeat, plank, dip, free = pelvis y pies a mano)
+     mode: cómo está el cuerpo (seated, standing, floorSeat, plank, dip, free = pelvis y pies a mano, mat = pilates)
      machine: estado de la máquina durante el ejercicio (sel, fold, chain… ver Machine3D.REST)
      cable: high | low, de qué polea sale el cable
      hand: [inicio, final] muñeca relativa al hombro · grab: press | fly, la mano sigue esa pieza
@@ -207,6 +207,44 @@ const Exercise3D = (() => {
       handPath: [[0.12, 0.19, 0.5], [0.12, 0.17, 1.17]], pole: [1, 0.5, -0.3], view: -1.25,
     },
   };
+  /* Pilates en colchoneta (ids de pilates.js). mode 'mat': cada parte lleva una lista de posiciones en el
+     espacio y se pasa por todas en orden (ida y vuelta). handL/handR, footL/footR: muñeca y pie de cada
+     lado; hand/foot: los dos lados iguales (reflejados). lean y head en grados: tronco (-90 = boca arriba,
+     90 = boca abajo) y cabeza respecto al tronco. roll: gira el cuerpo acostado (de lado), con lift como altura.
+     kneeL/kneeR: hacia dónde apunta cada rodilla. cycle: segundos por vuelta. */
+  const flip = list => list.map(([x, y, z]) => [-x, y, z]);
+  const back = list => [...list].reverse();
+  const UP = [[0, 0.17, 0]], KNEES_UP = [0.1, 0.59, 0.45], TOE_DOWN = [0.1, 0.09, 0.6];
+  const SIDES = [[0.27, 0.07, 0.04]], FACE_UP = { pelvis: UP, lean: [-90], hold: 'flat', pole: [1, 0.4, 0], view: -1.2 };
+  const ON_SIDE = { pelvis: [[0, 0, 0]], lean: [-90], roll: 90, lift: 0.26, headSide: 20, hold: 'rest', pole: [0.2, 1, 0.3], view: 1.05, handL: [[-0.09, 0.24, -0.3]], handR: [[-0.2, 0.06, -0.97]] };
+  const ALL_FOURS = { pelvis: [[0, 0.5, 0]], lean: [82], hold: 'flat', pole: [0.6, 0, -1], knee: [0, -1, 0.6], view: -1.2 };
+  const KNEELING = [0.1, 0.07, -0.44];
+  const reach = { foot: [KNEELING, [0.1, 0.3, -0.72], [0.1, 0.5, -0.86]], hand: [[0.2, 0.05, 0.47], [0.24, 0.35, 0.86], [0.22, 0.6, 0.98]] };
+  // t 0 → 1: un lado estirado, los dos apoyados, el otro lado estirado.
+  const still = p => [p, p];
+  const circle = Array.from({ length: 13 }, (_, i) => { const a = i / 12 * 2 * Math.PI; return [0.12 + 0.13 * Math.sin(a), 0.93, 0.12 + 0.13 * Math.cos(a)]; });
+  const STRETCH = { out: [0.1, 0.72, 0.62], in: [0.09, 0.42, 0.15] };
+  const PILATES_DEFS = {
+    pil_breath: { ...FACE_UP, hand: [[0.13, 0.275, -0.24], [0.17, 0.295, -0.24]], foot: [[0.13, 0.08, 0.48]], pole: [1, -0.2, 0], cycle: 10 },
+    pil_bridge: { ...FACE_UP, pelvis: [[0, 0.17, 0], [0, 0.42, -0.07]], lean: [-90, -122], head: [0, 30], hand: SIDES, foot: [[0.13, 0.08, 0.42]], cycle: 6 },
+    pil_toetap: { ...FACE_UP, hand: SIDES, footL: [TOE_DOWN, KNEES_UP, KNEES_UP], footR: flip([KNEES_UP, KNEES_UP, TOE_DOWN]), cycle: 8 },
+    pil_hundred: { ...FACE_UP, hand: [0, 1, 0, 1, 0, 1, 0, 1].map(k => [0.27, 0.13 + k * 0.12, 0.05]), foot: [KNEES_UP], cycle: 5 },
+    pil_circles: { ...FACE_UP, hand: SIDES, footL: circle, footR: [[-0.13, 0.08, 0.48]], view: -1.0, cycle: 9 },
+    pil_stretch: { ...FACE_UP, hold: 'rest', knee: [0, 1, -0.5], footL: [STRETCH.in, STRETCH.out], footR: flip([STRETCH.out, STRETCH.in]),
+      handL: [[0.18, 0.42, -0.12], [0.0, 0.42, -0.12]], handR: [[0.0, 0.42, -0.12], [-0.18, 0.42, -0.12]], cycle: 6 },
+    pil_clam: { ...ON_SIDE, footL: [[0.07, 0.02, 0.48]], footR: [[-0.1, 0.02, 0.48]], kneeL: [[0, 1, 0], [1, 0.75, 0]], cycle: 6 },
+    pil_sideleg: { ...ON_SIDE, footL: [[0.08, 0, 0.86], [0.5, 0, 0.74]], footR: [[-0.12, 0.02, 0.6]], cycle: 6 },
+    pil_birddog: { ...ALL_FOURS, footL: [...back(reach.foot), ...still(KNEELING)], footR: flip([...still(KNEELING), ...reach.foot]),
+      handL: [...still(reach.hand[0]), ...reach.hand], handR: flip([...back(reach.hand), ...still(reach.hand[0])]), cycle: 9 },
+    pil_swim: { pelvis: [[0, 0.16, 0]], lean: [87], head: [-4], hold: 'flat', pole: [0.8, 0.5, 0], knee: [0, -1, 0], view: -1.2,
+      handL: [[0.22, 0.1, 0.99], [0.22, 0.27, 0.98]], handR: flip([[0.22, 0.27, 0.98], [0.22, 0.1, 0.99]]),
+      footL: [[0.1, 0.26, -0.85], [0.1, 0.09, -0.86]], footR: flip([[0.1, 0.09, -0.86], [0.1, 0.26, -0.85]]), cycle: 4 },
+    pil_swan: { pelvis: [[0, 0.16, 0], [0, 0.17, 0]], lean: [90, 60], head: [0, -12], hold: 'flat', pole: [0.2, 0.6, -1], knee: [0, -1, 0], hand: [[0.25, 0.07, 0.36]], foot: [[0.1, 0.09, -0.86]], view: -1.2, cycle: 7 },
+    pil_plank: { pelvis: [[0, 0.44, 0.24], [0, 0.33, 0.33]], lean: [70, 54], hold: 'flat', pole: [0.6, 0, -1], knee: [0, -1, 0.2], hand: [[0.2, 0.06, 0.72]], foot: [[0.1, 0.08, -0.42]], view: -1.2, cycle: 8 },
+    pil_child: { ...ALL_FOURS, pelvis: [[0, 0.5, 0], [0, 0.27, -0.33]], lean: [82, 98], hand: [[0.2, 0.05, 0.58]], foot: [KNEELING], cycle: 9 },
+  };
+  for (const [id, def] of Object.entries(PILATES_DEFS)) DEFS[id] = { mode: 'mat', props: ['mat'], ...def };
+
   // Levantar la barra del suelo (y dejarla, al revés). Solo se usa en "Cómo armar".
   const PICKUP = {
     mode: 'standing', handle: 'barbell', hold: 'down', pelvis: [[0, 0.56, -0.3], [0, 0.92, 0]], lean: [1.05, 0],
@@ -321,8 +359,10 @@ const Exercise3D = (() => {
     torso.add(ellipsoid(skin, [0, -0.06, 0], [0.175, 0.11, 0.11]));   // cadera
     torso.add(ellipsoid(skin, [0, 0.08, 0], [0.155, 0.17, 0.1]));     // abdomen
     torso.add(ellipsoid(skin, [0, 0.33, 0], [0.19, 0.25, 0.115]));    // tórax
-    const neck = rod(skin, 0.05); placeRod(neck, V(0, 0.5, 0), V(0, 0.62, 0)); torso.add(neck);
-    torso.add(ellipsoid(skin, [0, 0.71, 0.01], [0.095, 0.12, 0.105])); // cabeza
+    // Cuello y cabeza giran desde la base del cuello.
+    const head = new THREE.Group(); head.position.y = 0.5; torso.add(head);
+    const neck = rod(skin, 0.05); placeRod(neck, V(0, 0, 0), V(0, 0.12, 0)); head.add(neck);
+    head.add(ellipsoid(skin, [0, 0.21, 0.01], [0.095, 0.12, 0.105]));
     for (const s of [-1, 1]) {
       torso.add(ellipsoid(skin, [s * 0.2, 0.48, 0], [0.068, 0.06, 0.065]));
       muscle('chest', torso, [s * 0.085, 0.41, 0.085], [0.09, 0.07, 0.045], [0, 0, s * -0.15]);
@@ -361,7 +401,7 @@ const Exercise3D = (() => {
       root.add(foot);
       limbs[s] = { upper, lower, hand, thigh, shin, foot };
     }
-    return { torso, limbs, muscles };
+    return { torso, head, limbs, muscles };
   }
 
   /* ---------- máquina, muebles y accesorios ---------- */
@@ -485,7 +525,7 @@ const Exercise3D = (() => {
     const post = (a, b, r = 0.025) => { const m = rod(metal, r); placeRod(m, V(...a), V(...b)); g.add(m); return m; };
     for (const p of def.props || []) {
       if (p === 'stool') { g.add(box(pad, [0, 0.42, -0.02], [0.42, 0.05, 0.4])); for (const x of [-0.18, 0.18]) for (const z of [-0.18, 0.14]) post([x, 0, z], [x, 0.4, z], 0.014); }
-      if (p === 'mat') { const m = buildMat([0.62, MAT_H, 1.3], 0x25306b, true); m.position.z = def.mode === 'lying' ? -0.42 : -0.3; g.add(m); g.userData.mat = m; }
+      if (p === 'mat') { const full = def.mode === 'mat'; const m = buildMat([full ? 0.72 : 0.62, MAT_H, full ? 1.95 : 1.3], 0x25306b, true); m.position.z = full ? 0 : def.mode === 'lying' ? -0.42 : -0.3; g.add(m); g.userData.mat = m; }
       if (p === 'bench') { g.add(box(pad, [-0.2, 0.45, 0.62], [0.42, 0.05, 0.4])); for (const x of [-0.38, -0.02]) for (const z of [0.46, 0.78]) post([x, 0, z], [x, 0.43, z], 0.014); }
       if (p === 'table') {
         g.add(box(pad, [0, 0.74, 1.3], [1.0, 0.05, 0.55]));
@@ -590,7 +630,32 @@ const Exercise3D = (() => {
 
   const isRest = (def, s) => def.oneArm && s === -1;
 
+  // Punto de una lista de posiciones: t = 0 la primera, 1 la última.
+  function along(list, t) {
+    const x = t * (list.length - 1), i = Math.min(Math.floor(x), list.length - 2);
+    return list.length === 1 ? list[0] : Array.isArray(list[0]) ? lerpArr(list[i], list[i + 1], x - i) : lerp(list[i], list[i + 1], x - i);
+  }
+
+  function matPose(def, t) {
+    const pose = { t, wrist: 0, hands: {}, shoulders: {}, hips: {}, feet: {}, knees: {}, kneePoles: {} };
+    pose.pelvis = V(...along(def.pelvis, t));
+    pose.torsoRot = along(def.lean, t) * DEG;
+    pose.headRot = along(def.head || [0], t) * DEG;
+    const rot = new THREE.Euler(pose.torsoRot, 0, 0);
+    for (const s of [-1, 1]) {
+      const side = s === 1 ? 'L' : 'R';
+      const at = part => def[part + side] ? V(...along(def[part + side], t)) : V(...mirror(along(def[part], t), s));
+      pose.shoulders[s] = V(...mirror(L.shoulder, s)).applyEuler(rot).add(pose.pelvis);
+      pose.hips[s] = V(...mirror(L.hip, s)).applyEuler(rot).add(pose.pelvis);
+      pose.hands[s] = at('hand');
+      pose.feet[s] = at('foot');
+      pose.kneePoles[s] = V(...(def['knee' + side] ? along(def['knee' + side], t) : def.knee || [0, 1, 0]));
+    }
+    return pose;
+  }
+
   function computePose(def, t) {
+    if (def.mode === 'mat') return matPose(def, t);
     const pose = { t, hands: {}, shoulders: {}, hips: {}, feet: {}, knees: {} };
     let pelvis, torsoRot = lerp(...(def.lean || [0, 0]), t), kneePole;
 
@@ -700,6 +765,7 @@ const Exercise3D = (() => {
     const { machine, handle, cable } = rig.props;
     rig.figure.torso.position.copy(pose.pelvis);
     rig.figure.torso.rotation.set(pose.torsoRot, 0, 0);
+    rig.figure.head.rotation.set(pose.headRot || 0, 0, (def.headSide || 0) * DEG);
     pose.axis = {};
     for (const s of [-1, 1]) {
       const limb = rig.figure.limbs[s];
@@ -717,10 +783,19 @@ const Exercise3D = (() => {
       pose.axis[s] = thumb;
 
       const hip = pose.hips[s], foot = pose.feet[s];
-      const K = solveJoint(hip, foot, L.thigh, L.shin, pose.kneePole);
+      const K = solveJoint(hip, foot, L.thigh, L.shin, pose.kneePoles ? pose.kneePoles[s] : pose.kneePole);
       pose.knees[s] = K;
       orientSegment(limb.thigh, hip, K, V(0, 0, 1));
       orientSegment(limb.shin, K, foot, V(0, 0, 1));
+      if (def.mode === 'mat') {
+        // Planta apoyada si la rodilla está arriba del pie y el pie en el suelo; si no, punta estirada.
+        const d = foot.clone().sub(K).normalize();
+        const planted = !def.roll && foot.y < 0.1 && d.y < -0.5;
+        if (planted) d.set(0, 0, 1);
+        limb.foot.position.copy(foot).add(d.clone().multiplyScalar(0.05));
+        limb.foot.quaternion.setFromUnitVectors(V(0, 0, 1), d);
+        continue;
+      }
       limb.foot.position.set(foot.x, Math.max(foot.y - 0.01, 0.03), foot.z + 0.05);
       limb.foot.rotation.set(def.mode === 'plank' ? -1.0 : def.mode === 'floorSeat' ? -1.2 : def.mode === 'kneel' ? 1.2 : def.mode === 'free' ? 0.7 : 0, 0, 0);
     }
@@ -829,7 +904,11 @@ const Exercise3D = (() => {
     clearRoot(v);
     const def = DEFS[ex.id];
     const root = new THREE.Group();
-    const figure = buildFigure(root);
+    // El cuerpo va en su propio grupo: así se puede acostar de lado completo.
+    const person = new THREE.Group();
+    person.rotation.z = (def.roll || 0) * DEG; person.position.y = def.lift || 0;
+    root.add(person);
+    const figure = buildFigure(person);
     const props = buildProps(root, def, side);
     for (const m of figure.muscles) {
       const id = m.userData.muscle;
@@ -843,7 +922,7 @@ const Exercise3D = (() => {
     Object.assign(v, { root, def, rig: { figure, props, body }, machine: props.machine, exId: ex.id, mode: 'body', cam: null, turn: 0, tilt: 0, start: performance.now(), marks: [], barMats: null });
     if (v.steps && props.handle && props.handle.type === 'barbell') addBarMats(v);
     v.fit = measure(v);
-    if (!v.steps) addMarks(v);
+    if (!v.steps && def.mode !== 'mat') addMarks(v);
   }
 
   // Las dos colchonetas bajo los discos: solo en "Cómo armar" y solo mientras la barra está en el piso.
@@ -952,7 +1031,8 @@ const Exercise3D = (() => {
   const bodyView = v => {
     const tanV = Math.tan(v.camera.fov * DEG / 2);
     const { center, halfH, halfW } = v.fit;
-    return { at: center, dist: 1.12 * Math.max(halfH / tanV, halfW / (tanV * v.camera.aspect)) + halfW * 0.5, yaw: v.def.view, pitch: 0.16 };
+    const near = v.def.mode === 'mat' ? 0.86 : 1;            // acostado, la caja sobra por arriba y por los lados
+    return { at: center, dist: near * 1.12 * Math.max(halfH / tanV, halfW / (tanV * v.camera.aspect)) + near * halfW * 0.5, yaw: v.def.view, pitch: 0.16 };
   };
   // Acercamiento a la mano izquierda del maniquí (la que queda del lado de la cámara).
   const handsView = (v, pose) => {
@@ -1086,7 +1166,7 @@ const Exercise3D = (() => {
 
   function exerciseFrame(v, now) {
     // api.freezeT: fija la pose (0 = inicio, 1 = final); solo para revisar poses en pruebas.
-    const { t, label } = api.freezeT != null ? { t: api.freezeT, label: api.freezeT < 0.5 ? 'start' : 'end' } : phaseAt((now - v.start) / 1000);
+    const { t, label } = api.freezeT != null ? { t: api.freezeT, label: api.freezeT < 0.5 ? 'start' : 'end' } : phaseAt((now - v.start) / 1000 * CYCLE / (v.def.cycle || CYCLE));
     const pose = computePose(v.def, t);
     applyPose(v.rig, v.def, pose);
     v.marks.forEach(m => { m.visible = v.mode === 'body'; });

@@ -94,15 +94,16 @@
   function renderHeader() {
     const s = state.active;
     const info = Logic.levelInfo(state.level);
-    let meta = `Nivel ${state.level} · ${info.name}`;
+    const pil = inPilates();
+    let meta = pil ? '' : `Nivel ${state.level} · ${info.name}`;
     let bar = '';
-    if (s) {
+    if (s && !pil) {
       const p = Logic.progress(s);
       meta = `${s.label} · ${p.done}/${p.total}`;
       bar = `<div class="progress-line"><i style="width:${p.total ? (p.done / p.total) * 100 : 0}%"></i></div>`;
     }
-    const clock = s ? `<span class="elapsed num" aria-label="Tiempo de la sesión">${icon('clock')}<b>${fmtClock(Logic.sessionSeconds(s))}</b></span>` : `<button class="version num" data-action="open-version" aria-label="Versión ${esc(APP_VERSION.name)}, ver cambios">v${esc(APP_VERSION.name)}</button>`;
-    $top.innerHTML = `<h1>Tren superior</h1><span class="meta num">${esc(meta)}</span>${clock}${bar}`;
+    const clock = s && !pil ? `<span class="elapsed num" aria-label="Tiempo de la sesión">${icon('clock')}<b>${fmtClock(Logic.sessionSeconds(s))}</b></span>` : `<button class="version num" data-action="open-version" aria-label="Versión ${esc(APP_VERSION.name)}, ver cambios">v${esc(APP_VERSION.name)}</button>`;
+    $top.innerHTML = `<h1>${pil ? 'Pilates' : 'Tren superior'}</h1><span class="meta num">${esc(meta)}</span>${clock}${bar}`;
     $tabs.innerHTML = ['routines', 'workout', 'catalog', 'body', 'history', 'settings'].map(t => `
       <button role="tab" data-action="tab" data-tab="${t}" aria-selected="${tab === t}">
         ${icon(t)}<span>${TAB_NAMES[t]}</span>
@@ -119,6 +120,11 @@
   // key: 'focus' (entrenamiento) o 'detail' (ficha); cada una tiene su propio visor 3D.
   const VIEW_MODES = { body: 'Cuerpo', hands: 'Manos', machine: 'Máquina' };
   function media(ex, key = 'focus') {
+    if (Pilates.find(ex.id)) return `
+      <figure class="media" data-ex3d="${key}" data-ex="${ex.id}">
+        <img src="${ex.img}-0.jpg" alt="${esc(ex.name)}: posición inicial">
+        <img class="media-end" src="${ex.img}-1.jpg" alt="${esc(ex.name)}: posición final">
+      </figure>`;
     const onMachine = !!(Exercise3D.DEFS[ex.id] || {}).at;
     const modes = Object.keys(VIEW_MODES).filter(m => m !== 'machine' || onMachine);
     return `
@@ -138,6 +144,8 @@
   // Pone los visores 3D en los huecos que dejó el HTML recién dibujado.
   function mountMedia() {
     document.querySelectorAll('[data-ex3d]').forEach(el => {
+      const pil = Pilates.find(el.dataset.ex);
+      if (pil) { if (Exercise3D.attach(el, el.dataset.ex3d, pil)) el.classList.add('is3d'); return; }
       const ex = Logic.findExercise(el.dataset.ex);
       if (ex && Exercise3D.attach(el, el.dataset.ex3d, ex, { kg: kgFor(ex.id), side: sideFor(ex.id) })) { el.classList.add('is3d'); markMode(el); }
     });
@@ -563,7 +571,93 @@
     </button></li>`;
   }
 
+  /* ---------- pilates ---------- */
+
+  const inPilates = () => tab === 'routines' && state.settings.section === 'pilates';
+  const sectionSwitch = () => `
+    <div class="section-switch" role="group" aria-label="Qué hacer hoy">
+      ${[['pesas', 'Pesas'], ['pilates', 'Pilates']].map(([k, name]) => `<button data-action="section" data-section="${k}" aria-pressed="${state.settings.section === k}">${name}</button>`).join('')}
+    </div>`;
+
+  function pilatesText(ex) {
+    return `
+      <p class="pil-dose num">${esc(Pilates.doseText(ex))}</p>
+      <ol class="pil-steps">${ex.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+      <p class="pil-note"><b>Respiración:</b> ${esc(ex.breath)}</p>
+      <p class="pil-note"><b>Más fácil:</b> ${esc(ex.easier)}</p>
+      <p class="hint">Trabaja: ${esc(ex.area)}</p>`;
+  }
+  const pilatesDetailHTML = id => {
+    const ex = Pilates.find(id);
+    return `<div class="sheet-head"><h2>${esc(ex.name)}</h2><button class="btn" data-action="close-sheet">Cerrar</button></div>${media(ex, 'detail')}<div class="pil-info">${pilatesText(ex)}</div>`;
+  };
+
+  function renderPilates() {
+    const p = state.pilates;
+    if (p.active) return renderPilatesPlay();
+    const last = p.history[p.history.length - 1];
+    const card = key => {
+      const c = Pilates.CLASSES[key];
+      return `
+        <section class="day-card">
+          <div class="day-top">
+            <div class="day-title"><h2>${c.name}</h2><span class="hint num">${c.ids.length} ejercicios · ~${Pilates.minutes(key)} min. ${c.goal}</span></div>
+            <button class="btn primary big" data-action="pil-start" data-key="${key}">Empezar</button>
+          </div>
+          <ol class="plan">${c.ids.map(id => {
+            const ex = Pilates.find(id);
+            return `<li><button class="plan-row" data-action="pil-detail" data-ex="${id}">${thumb(ex)}<div class="plan-text"><b>${esc(ex.name)}</b><small class="num">${esc(Pilates.doseText(ex))}</small></div>${icon('chevron', 'chev')}</button></li>`;
+          }).join('')}</ol>
+        </section>`;
+    };
+    $view.innerHTML = `${sectionSwitch()}
+      <div class="pil-home">
+        <div class="pil-care"><p>Solo necesitas una colchoneta. Si algo duele, para y pasa al siguiente. Con osteoporosis, hernia, embarazo o una operación reciente, pregunta antes a tu médico.</p></div>
+        ${last ? `<p class="hint num">Última clase: ${esc(fmtDate(last.date))} · ${last.minutes} min. Clases hechas: ${p.history.length}.</p>` : ''}
+        ${card('suave')}${card('completa')}
+      </div>`;
+  }
+
+  function renderPilatesPlay() {
+    const { key, i } = state.pilates.active;
+    const ids = Pilates.CLASSES[key].ids, ex = Pilates.find(ids[i]), next = Pilates.find(ids[i + 1]);
+    $view.innerHTML = `
+      <div class="pil-play">
+        ${media(ex)}
+        <div class="pil-info">
+          <span class="hint num">${i + 1} de ${ids.length}</span>
+          <h2>${esc(ex.name)}</h2>
+          ${pilatesText(ex)}
+          ${ex.dose.seconds ? `<button class="btn big wide num" id="pil-timer" data-action="pil-timer">Contar ${ex.dose.seconds} s</button>` : ''}
+          <div class="pil-nav">
+            <button class="btn big" data-action="pil-move" data-n="-1" ${i ? '' : 'disabled'}>Atrás</button>
+            <button class="btn primary big" data-action="pil-move" data-n="1">${next ? `Sigue: ${esc(next.name)}` : 'Terminar'}</button>
+          </div>
+          <button class="btn ghost" data-action="pil-quit">Salir de la clase</button>
+        </div>
+      </div>`;
+  }
+
+  // Cuenta regresiva de los ejercicios por tiempo. Al llegar a 0 suena y vibra; no avanza sola.
+  let pilTimer = null;
+  function stopPilTimer() { clearInterval(pilTimer); pilTimer = null; }
+  function togglePilTimer(btn) {
+    const total = Pilates.current(state.pilates).dose.seconds;
+    if (pilTimer) { stopPilTimer(); btn.textContent = `Contar ${total} s`; return; }
+    const endAt = Date.now() + total * 1000;
+    const tick = () => {
+      const left = Math.ceil((endAt - Date.now()) / 1000);
+      if (left > 0) { btn.textContent = `${left} s · tocar para parar`; return; }
+      stopPilTimer();
+      btn.textContent = `Listo. Contar ${total} s otra vez`;
+      alertRestOver();
+    };
+    pilTimer = setInterval(tick, 250);
+    tick();
+  }
+
   function renderRoutines() {
+    if (inPilates()) return renderPilates();
     const next = Logic.nextVariant(state);
     const active = state.active;
     const st = Logic.levelStatus(state);
@@ -612,7 +706,7 @@
     };
 
     const other = next === 'A' ? 'B' : 'A';
-    $view.innerHTML = `
+    $view.innerHTML = `${sectionSwitch()}
       ${state.pendingEval ? `<button class="banner" data-action="open-eval"><b>Evalúa tu último entreno</b><span>→</span></button>` : ''}
       ${active ? `<button class="banner" data-action="resume"><b>${esc(active.label)}</b><span class="num">${Logic.progress(active).done}/${Logic.progress(active).total} · Seguir →</span></button>` : ''}
       ${updatedCard()}${recoveryCard()}${planCard()}${deloadCard()}
@@ -767,7 +861,7 @@
     $sheet.classList.toggle('open', !!sheet);
     if (!sheet) { $sheet.innerHTML = ''; return; }
     $sheet.innerHTML = `<div class="sheet-backdrop" data-action="close-sheet"></div>
-      <div class="sheet-body" role="dialog" aria-modal="true">${sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
+      <div class="sheet-body" role="dialog" aria-modal="true">${sheet.type === 'pilates' ? pilatesDetailHTML(sheet.id) : sheet.type === 'detail' ? detailHTML(sheet.id) : sheet.type === 'machine' ? machineHTML() : sheet.type === 'gear' ? gearHTML() : sheet.type === 'add' ? addHTML() : sheet.type === 'skip' ? skipHTML() : sheet.type === 'version' ? versionHTML() : sheet.type === 'swap' ? swapHTML(sheet.id) : sheet.type === 'pullup' ? pullupHTML() : listHTML()}</div>`;
   }
 
   // Cómo armar la máquina: estación + accesorio (+ pasos si full).
@@ -1476,6 +1570,7 @@
   /* ---------- render general ---------- */
 
   function render() {
+    stopPilTimer();
     // Sin entrenamiento, evaluación ni resultado, "Workout" muestra las rutinas: se marca esa pestaña.
     if (tab === 'workout' && !result && !state.pendingEval && !state.active) tab = 'routines';
     renderHeader();
@@ -1522,6 +1617,23 @@
       result = null;
       commit();
       goTab('workout');
+    },
+
+    section: el => { state.settings.section = el.dataset.section; commit(); goTab('routines'); },
+    'pil-start': el => { Pilates.start(state.pilates, el.dataset.key); commit(); goTab('routines'); },
+    'pil-detail': el => openSheet({ type: 'pilates', id: el.dataset.ex }),
+    'pil-timer': el => togglePilTimer(el),
+    'pil-move': el => {
+      const done = Pilates.move(state.pilates, Number(el.dataset.n));
+      commit();
+      goTab('routines');
+      if (done) toast('Clase guardada.');
+    },
+    'pil-quit': () => {
+      if (!confirm('¿Salir de la clase? No se guarda.')) return;
+      state.pilates.active = null;
+      commit();
+      goTab('routines');
     },
 
     'open-version': () => openSheet({ type: 'version' }),
